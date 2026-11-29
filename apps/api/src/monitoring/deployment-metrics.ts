@@ -1,13 +1,14 @@
-/** Internal current gauge queries backed by atomic collector observations. */
+/** Internal deployment queries backed by atomic collector observations. */
 
 import { getCatalogEntry } from "./catalog.js";
 import type { MonitoringConfig } from "./config.js";
-import { isRangeRequest, type MetricUnit, type QueryRequest, type QueryResult } from "./contracts.js";
+import { isRangeRequest, type MetricUnit, type MetricSeries, type SeriesPoint, type RangeQueryRequest, type QueryRequest, type QueryResult } from "./contracts.js";
 import type { MonitoringAuthorizationService } from "./authorization.js";
-import type { CollectorObservationClient, DockerObservation } from "./collector-observations.js";
+import type { CollectorObservationClient, DockerObservation, HistoricalDockerObservation } from "./collector-observations.js";
 import type { RuntimeMetricIdentityResolver, RuntimeRow } from "./runtime-identity.js";
 import type {
   AuthorizationDenialCode,
+  AuthorizedMonitoringScope,
   IdentityFailureCode,
   MetricAvailability,
   MonitoringScopeRequest,
@@ -62,7 +63,7 @@ export class DeploymentMetricsService {
     private readonly auth: MonitoringAuthorizationService,
     private readonly resolver: RuntimeMetricIdentityResolver,
     private readonly collector: CollectorObservationClient | null,
-    private readonly config: Pick<MonitoringConfig, "enabled">,
+    private readonly config: Pick<MonitoringConfig, "enabled"> & { historicalEnabled?: boolean },
     private readonly clock = Date.now,
   ) {}
 
@@ -78,6 +79,9 @@ export class DeploymentMetricsService {
     const entry = getCatalogEntry(query.id);
     if (entry && entry.scope !== "deployment") {
       return { kind: "restricted", availability: "platform_restricted" };
+    }
+    if (isRangeRequest(query) && this.config.enabled && this.config.historicalEnabled && this.collector) {
+      return this.queryHistory(authorization.scope, request, { ...query }, this.collector);
     }
     if (isRangeRequest(query) || query.timeMs !== undefined) {
       return { kind: "historical", availability: "unsupported_historical" };
@@ -115,6 +119,70 @@ export class DeploymentMetricsService {
     return {
       kind: "result", availability: "available",
       result: { id: resultId, scope: "deployment", unit, status: series.length ? "ok" : "empty", series },
+    };
+  }
+
+  private async queryHistory(
+    scope: AuthorizedMonitoringScope,
+    request: MonitoringScopeRequest,
+    query: RangeQueryRequest,
+    collector: CollectorObservationClient,
+  ): Promise<DeploymentMetricResult> {
+    const { startMs, endMs, stepSeconds, signal, id } = query;
+    const cpu = id === "infra.container_cpu_ratio";
+    const gauge = gauges.get(id);
+    if ((!cpu && !gauge) || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
+        startMs <= 0 || endMs < startMs || endMs > this.clock() || endMs - startMs > 1_200_000 ||
+        stepSeconds !== 10) {
+      return { kind: "historical", availability: "unsupported_historical" };
+    }
+
+    const { runtimeInstanceId, ...latestScope } = scope;
+    const initial = await this.resolver.resolveRuntime(latestScope);
+    if (!initial.ok) return { kind: "identity", availability: identityAvailability(initial.code), code: initial.code };
+    if (runtimeInstanceId !== undefined && runtimeInstanceId !== initial.runtime.id) return unavailable;
+    const rows = await collector.readHistory(initial.runtime.id, startMs, endMs, signal);
+    const access = await this.auth.authorize(scope.userId, request);
+    if (!access.authorized) return { kind: "denied", code: access.code };
+    const { runtimeInstanceId: _requestedRuntime, ...latestAccessScope } = access.scope;
+    const current = await this.resolver.resolveRuntime(latestAccessScope);
+    if (!rows || !current.ok || signal?.aborted) return unavailable;
+    const before = initial.runtime;
+    const after = current.runtime;
+    if (before.id !== after.id || before.runtimeAttempt !== after.runtimeAttempt ||
+        before.containerId !== after.containerId || before.containerName !== after.containerName ||
+        rows.some((row) => !matchesRuntime(row, before) || !matchesRuntime(row, after) ||
+          row.collectedAtMs < startMs || row.collectedAtMs > endMs)) return unavailable;
+
+    const series: MetricSeries[] = [];
+    let previous: HistoricalDockerObservation | undefined;
+    let points: SeriesPoint[] = [];
+    const flush = () => {
+      if (points.length) series.push({ labels: {}, points });
+      points = [];
+    };
+    const field = gauge?.[0];
+    const unit = cpu ? "percentage" : gauge?.[1];
+    if (unit === undefined) return unavailable;
+    for (const row of rows) {
+      const elapsed = previous ? row.collectedAtMs - previous.collectedAtMs : 0;
+      const contiguous = previous !== undefined && sameAssignment(previous, row) &&
+        row.sequence === previous.sequence + 1 && elapsed <= 15_000;
+      if (!contiguous) flush();
+
+      let value: number | null = field ? row.values[field] ?? null : null;
+      if (cpu && contiguous && previous?.cpuNs !== undefined && row.cpuNs !== undefined &&
+          row.cpuNs >= previous.cpuNs) {
+        value = ((row.cpuNs - previous.cpuNs) / (elapsed * 1_000_000)) * 100;
+      }
+      points.push({ timestampMs: row.collectedAtMs, value });
+      previous = row;
+    }
+    flush();
+    // One series per uninterrupted segment. Null points mark unavailable values or deltas.
+    return {
+      kind: "result", availability: "available",
+      result: { id, scope: "deployment", unit, status: series.length ? "ok" : "empty", series },
     };
   }
 

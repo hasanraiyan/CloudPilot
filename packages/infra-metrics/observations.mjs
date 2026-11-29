@@ -5,7 +5,7 @@ const MAX_GAP_MS = 30_000;
 const bytes = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 /** One process and one immutable active inventory. Failed slots publish no observation. */
-export function createDockerObservationSource(inventory, { read = dockerRead, clock = Date.now } = {}) {
+export function createDockerObservationSource(inventory, { read = dockerRead, clock = Date.now, includeCpu = false } = {}) {
   const targets = inventory.map((target) => Object.freeze({
     ...target, labels: Object.freeze({ ...target.labels }),
   }));
@@ -21,7 +21,7 @@ export function createDockerObservationSource(inventory, { read = dockerRead, cl
       if (!matchesDockerIdentity(before, target)) throw Error("Identity unavailable");
       const { StartedAt: dockerStartedAt, Running: running, FinishedAt: finishedAt } = before.State ?? {};
       const startedMs = Date.parse(dockerStartedAt);
-      if (typeof running !== "boolean" || !(startedMs > 0)) throw Error("Docker state unavailable");
+      if (typeof running !== "boolean" || typeof dockerStartedAt !== "string" || dockerStartedAt.length > 40 || !(startedMs > 0)) throw Error("Docker state unavailable");
       const inspectedAt = clock();
       const stats = running ? await read(containerId, true, signal) : undefined;
       const collectedAtMs = running ? Date.parse(stats?.read) : inspectedAt;
@@ -48,6 +48,7 @@ export function createDockerObservationSource(inventory, { read = dockerRead, cl
         slot: Number(slot), containerId, containerName: name, workspaceId, projectId, deploymentId,
         runtimeInstanceId, attempt, dockerStartedAt, assignmentIncarnation, collectorIncarnation,
         collectedAtMs, sequence: currentSequence, success: true,
+        ...(includeCpu ? { cpuNs: bytes(stats?.cpu_stats?.cpu_usage?.total_usage) } : {}),
         values: Object.freeze({ running: Number(running), usage, limit, utilization }),
       });
       assignments.set(slot, observation);

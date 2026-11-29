@@ -191,3 +191,85 @@ test("collector client rejects oversized bodies, timeouts and concurrent overflo
     clearTimeout(keepAlive);
   }
 });
+
+const historyQuery = { id: "infra.container_cpu_ratio", startMs: NOW - 100_000, endMs: NOW, stepSeconds: 10 };
+function historicalService(rows: unknown, mutate?: (state: { revoked?: boolean; superseded?: boolean }) => void) {
+  const state: { revoked?: boolean; superseded?: boolean } = {};
+  const client = new CollectorObservationClient(TOKEN, 9470, 100, async (url) => {
+    assert.equal(url, `http://127.0.0.1:9470/internal/docker-history/${RUNTIME}/${historyQuery.startMs}/${NOW}`);
+    mutate?.(state);
+    return Response.json(rows);
+  });
+  const resolver = new RuntimeMetricIdentityResolver(runtimeDb(state), { read: async () => [] });
+  return new DeploymentMetricsService(new MonitoringAuthorizationService(authDb(state)), resolver,
+    client, { enabled: true, historicalEnabled: true }, () => NOW);
+}
+
+const historicalRow = (sequence: number, cpuNs: number, offset = sequence) => ({
+  ...observation(sequence), collectedAtMs: NOW - 90_000 + offset * 10_000, cpuNs,
+});
+
+test("CPU uses actual elapsed time and never crosses a gap, reset or incarnation boundary", async () => {
+  const rows = [
+    historicalRow(1, 0), historicalRow(2, 5_000_000_000),
+    historicalRow(3, 1), historicalRow(5, 2),
+    { ...historicalRow(6, 10_000_000_000), assignmentIncarnation: UUID },
+    { ...historicalRow(7, 30_000_000_000), assignmentIncarnation: UUID, collectedAtMs: NOW - 25_000 + 10_000 },
+  ];
+  const result = await historicalService(rows).query(USER, scopeReq, historyQuery);
+  assert.equal(result.kind, "result");
+  if (result.kind !== "result") return;
+  assert.equal(result.result.unit, "percentage");
+  assert.deepEqual(result.result.series.map((series) => series.points.map((p) => p.value)), [
+    [null, 50, null], [null], [null, 20_000_000_000 / 15_000_000_000 * 100],
+  ]);
+});
+
+test("gauges preserve null values and fragment on missing observations", async () => {
+  const row = historicalRow(3, 1);
+  const rows = [historicalRow(1, 0), { ...row, values: { running: 1, usage: 20 } }];
+  const result = await historicalService(rows).query(USER, scopeReq, {
+    ...historyQuery, id: "infra.container_memory_utilization_ratio",
+  });
+  assert.equal(result.kind, "result");
+  if (result.kind !== "result") return;
+  assert.deepEqual(result.result.series.map((s) => s.points), [
+    [{ timestampMs: rows[0].collectedAtMs, value: 0.2 }],
+    [{ timestampMs: row.collectedAtMs, value: null }],
+  ]);
+});
+
+test("rejects foreign, duplicate, out-of-order and cross-process history", async () => {
+  const first = historicalRow(1, 0);
+  const second = historicalRow(2, 1);
+  for (const rows of [
+    [{ ...first, workspaceId: UUID }], [first, first], [second, first],
+    [first, { ...second, collectorIncarnation: USER }],
+  ]) assert.equal((await historicalService(rows).query(USER, scopeReq, historyQuery)).kind, "identity");
+});
+
+test("historical release revalidates membership and runtime", async () => {
+  const rows = [historicalRow(1, 0)];
+  assert.equal((await historicalService(rows, (state) => { state.revoked = true; })
+    .query(USER, scopeReq, historyQuery)).kind, "denied");
+  assert.equal((await historicalService(rows, (state) => { state.superseded = true; })
+    .query(USER, scopeReq, historyQuery)).kind, "identity");
+  assert.equal((await historicalService(rows).query(USER, scopeReq, {
+    ...historyQuery, id: "infra.container_network_receive_rate",
+  })).kind, "historical");
+});
+
+test("historical client enforces its separate response byte and timeout bounds", async () => {
+  const big = new CollectorObservationClient(TOKEN, 9470, 100, async () => new Response(" ".repeat(98_305)));
+  assert.equal(await big.readHistory(RUNTIME, historyQuery.startMs, NOW), null);
+  const timer = setTimeout(() => undefined, 1000);
+  try {
+    const stalled = new CollectorObservationClient(TOKEN, 9470, 25, async (_, opts) => {
+      await new Promise((_, reject) => opts?.signal?.addEventListener("abort", () => reject(opts.signal?.reason)));
+      throw new Error("unreachable");
+    });
+    assert.equal(await stalled.readHistory(RUNTIME, historyQuery.startMs, NOW), null);
+  } finally {
+    clearTimeout(timer);
+  }
+});

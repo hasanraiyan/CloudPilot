@@ -41,7 +41,7 @@ export function observe(operation: () => void) {
 export function createMetricsServer(
   registry: Registry,
   token: string,
-  observations?: { token: string; read: () => Promise<unknown> },
+  observations?: { token: string; read: () => Promise<unknown>; history?: (path: string) => unknown },
 ): Server {
   const expected = Buffer.from(`Bearer ${token}`);
   const expectedObservation = observations && Buffer.from(`Bearer ${observations.token}`);
@@ -49,7 +49,9 @@ export function createMetricsServer(
   const server = createServer({ requestTimeout: 5_000, headersTimeout: 3_000, maxHeaderSize: 4096 },
     async (request, response) => {
       response.setHeader("Cache-Control", "no-store");
-      const isObservation = request.url === "/internal/docker-observations" && observations !== undefined;
+      const historyPath = observations?.history && request.url?.startsWith("/internal/docker-history/")
+        ? request.url : undefined;
+      const isObservation = observations !== undefined && (request.url === "/internal/docker-observations" || historyPath !== undefined);
       if (request.url !== "/metrics" && !isObservation) { response.writeHead(404).end(); return; }
       if (request.method !== "GET") { response.writeHead(405, { Allow: "GET" }).end(); return; }
       const provided = Buffer.from(request.headers.authorization ?? "");
@@ -60,8 +62,11 @@ export function createMetricsServer(
       }
       if (isObservation) {
         try {
-          const output = await observations.read();
-          response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(output));
+          const output = historyPath ? observations.history?.(historyPath) : await observations.read();
+          if (output === undefined) { response.writeHead(400).end(); return; }
+          const body = JSON.stringify(output);
+          if (historyPath && Buffer.byteLength(body) > 98_304) { response.writeHead(503).end(); return; }
+          response.writeHead(200, { "Content-Type": "application/json" }).end(body);
         } catch {
           response.writeHead(503).end();
         }

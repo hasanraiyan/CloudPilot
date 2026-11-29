@@ -48,4 +48,3 @@ PostgreSQL, Redis, Prometheus and Grafana retained their container IDs, running 
 Primary rollout requires separate approval to provision the dedicated credential, deploy and restart the primary collector, and wire the internal API client. Public API exposure is a separate decision. The instant path requires no migration. Monitoring remains disabled by default and automatic recovery stays disabled.
 
 B.3 can design historical provenance around observations that preserve assignment incarnation and actual collection time. A rate or multi-observation expression must establish ownership of every contributing input, including at data gaps and counter resets. Existing slot-only samples cannot supply that proof.
-

@@ -177,12 +177,52 @@ test("isolated collector and real Docker preserve instant observation provenance
   assert.equal(new Set(incarnations.map((o) => o.collectorIncarnation)).size, 4);
   assert.equal(new Set(incarnations.map((o) => o.assignmentIncarnation)).size, 4);
 
+  let captureHistory;
+  let readHistory;
+  if (process.env.CLOUDPILOT_HISTORY_DOCKER_TEST === "1") {
+    const { createMetricsServer: createHistoryServer } = await import("../../metrics/src/index.ts");
+    const { createObservationHistory } = await import("../history.mjs");
+    const { CollectorObservationClient } = await import("../../../apps/api/src/monitoring/collector-observations.ts");
+    const history = createObservationHistory(createDockerObservationSource(active, { includeCpu: true }));
+    const server = createHistoryServer(createMetricsRegistry(false), scrapeToken, { token, read: source, history: history.read });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    }));
+    t.after(history.stop);
+    const port = server.address().port;
+    const client = new CollectorObservationClient(token, port);
+    const from = Date.now() - 1000;
+    const endpoint = `http://127.0.0.1:${port}/internal/docker-history/${a.runtimeInstanceId}/${from}/${Date.now()}`;
+    assert.equal((await fetch(endpoint, { headers: scrapeHeaders })).status, 401);
+    readHistory = () => client.readHistory(a.runtimeInstanceId, from, Date.now());
+    captureHistory = history.sample;
+    await captureHistory();
+    await captureHistory();
+    const rows = await readHistory();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(await client.readHistory(b.runtimeInstanceId, from, Date.now()), []);
+    assert.ok(rows[0].cpuNs > 0 && rows[1].cpuNs >= rows[0].cpuNs);
+    assert.equal(rows[0].assignmentIncarnation, rows[1].assignmentIncarnation);
+  }
+
   await docker("restart", "-t", "0", a.containerId);
   const [restarted] = await first.read();
   assert.equal(restarted.containerId, observedA.containerId);
   assert.notEqual(restarted.dockerStartedAt, observedA.dockerStartedAt);
   assert.notEqual(restarted.assignmentIncarnation, observedA.assignmentIncarnation);
   assert.equal(restarted.collectorIncarnation, observedA.collectorIncarnation);
+
+  if (captureHistory) {
+    await captureHistory();
+    const rows = await readHistory();
+    assert.equal(rows.length, 3);
+    assert.equal(rows[2].containerId, rows[1].containerId);
+    assert.notEqual(rows[2].dockerStartedAt, rows[1].dockerStartedAt);
+    assert.notEqual(rows[2].assignmentIncarnation, rows[1].assignmentIncarnation);
+  }
 
   failStats = true;
   assert.deepEqual(await first.read(), []);
@@ -192,4 +232,8 @@ test("isolated collector and real Docker preserve instant observation provenance
   assert.ok(reestablished.sequence > restarted.sequence);
   removeAfterStats = true;
   assert.deepEqual(await first.read(), []);
+  if (captureHistory) {
+    await captureHistory();
+    assert.equal((await readHistory()).length, 3);
+  }
 });

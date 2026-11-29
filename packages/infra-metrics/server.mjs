@@ -5,6 +5,7 @@ import {
   createDockerCollector, readPostgres, readRedis,
 } from "./collectors.mjs";
 import { createDockerObservationSource } from "./observations.mjs";
+import { createObservationHistory } from "./history.mjs";
 import { collectPeriodically, infrastructureRegistry } from "./sampler.mjs";
 
 function port(value) {
@@ -47,21 +48,25 @@ async function run() {
     { backend: "redis", prefix: "cloudpilot_redis", types: redisMetricTypes, read: () => readRedis(redis), port: 9472 },
   ].map((source) => {
     const registry = infrastructureRegistry();
+    const history = source.slotted && observationToken && process.env.CLOUDPILOT_INFRA_HISTORY_ENABLED === "true"
+      ? createObservationHistory(createDockerObservationSource(inventory, { includeCpu: true }))
+      : undefined;
     const observations = source.slotted && observationToken
-      ? { token: observationToken, read: createDockerObservationSource(inventory) }
+      ? { token: observationToken, read: createDockerObservationSource(inventory), history: history?.read }
       : undefined;
     return {
       ...source,
+      history,
       sampler: collectPeriodically({ ...source, registry }),
       server: createMetricsServer(registry, token, observations),
     };
   });
 
   let stopping;
-  const stop = () => stopping ??= Promise.all(sources.map(async ({ server, sampler }) => {
+  const stop = () => stopping ??= Promise.all(sources.map(async ({ server, sampler, history }) => {
     const closing = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections();
-    await Promise.all([sampler.stop(), closing]);
+    await Promise.all([sampler.stop(), history?.stop(), closing]);
   }));
   process.once("SIGINT", () => { void stop(); });
   process.once("SIGTERM", () => { void stop(); });
@@ -78,7 +83,10 @@ async function run() {
       if (stopping) break;
     }
     if (!stopping) {
-      for (const { sampler } of sources) sampler.start();
+      for (const { sampler, history } of sources) {
+        sampler.start();
+        history?.start();
+      }
       console.log("Infrastructure metrics listeners ready on loopback ports 9470–9472");
     }
   } catch {

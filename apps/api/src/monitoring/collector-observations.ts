@@ -25,23 +25,36 @@ const observation = z.strictObject({
     limit: positiveInt.optional(),
     utilization: z.number().nonnegative().optional(),
   }),
-}).refine((value) => {
+});
+const validObservation = (value: z.infer<typeof observation>) => {
   const { running, usage, limit, utilization } = value.values;
   const startedAt = Date.parse(value.dockerStartedAt);
   return startedAt > 0 && startedAt <= value.collectedAtMs &&
     (running === 1 || usage === undefined) &&
     utilization === (usage !== undefined && limit !== undefined && usage <= limit ? usage / limit : undefined);
-});
-const snapshot = z.array(observation).max(8).refine((rows) => {
+};
+const snapshot = z.array(observation.refine(validObservation)).max(8).refine((rows) => {
   return new Set(rows.map((row) => row.slot)).size === rows.length &&
     new Set(rows.map((row) => row.containerId)).size === rows.length &&
     new Set(rows.map((row) => row.runtimeInstanceId)).size === rows.length &&
     rows.every((row) => row.collectorIncarnation === rows[0]?.collectorIncarnation && row.sequence === rows[0]?.sequence);
 });
 
+const historicalObservation = observation.extend({ cpuNs: bytes.optional() }).refine((row) =>
+  validObservation(row) && (row.cpuNs === undefined || row.values.running === 1));
+const history = z.array(historicalObservation).max(120).refine((rows) =>
+  rows.every((row, index) => {
+    const previous = rows[index - 1];
+    return !previous || (
+      row.collectorIncarnation === previous.collectorIncarnation &&
+      row.slot === previous.slot && row.sequence > previous.sequence &&
+      row.collectedAtMs > previous.collectedAtMs
+    );
+  }));
+
 export type DockerObservation = z.infer<typeof observation>;
 
-const RESPONSE_LIMIT = 16_384;
+export type HistoricalDockerObservation = z.infer<typeof historicalObservation>;
 
 export class CollectorObservationClient {
   private readonly endpoint: string;
@@ -58,7 +71,7 @@ export class CollectorObservationClient {
         !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 4500) {
       throw new Error("Invalid collector connection settings");
     }
-    this.endpoint = `http://127.0.0.1:${port}/internal/docker-observations`;
+    this.endpoint = `http://127.0.0.1:${port}`;
   }
 
   static fromTokenFile(path: string): CollectorObservationClient {
@@ -66,16 +79,25 @@ export class CollectorObservationClient {
   }
 
   async read(signal?: AbortSignal): Promise<readonly DockerObservation[] | null> {
+    return this.request("/internal/docker-observations", snapshot, 16_384, signal);
+  }
+
+  async readHistory(runtimeId: string, from: number, to: number, signal?: AbortSignal): Promise<readonly HistoricalDockerObservation[] | null> {
+    if (!uuid.safeParse(runtimeId).success || !Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return null;
+    return this.request(`/internal/docker-history/${runtimeId}/${from}/${to}`, history, 98_304, signal);
+  }
+
+  private async request<T>(path: string, schema: z.ZodType<T>, limit: number, signal?: AbortSignal): Promise<T | null> {
     if (this.inFlight >= 2) return null;
     this.inFlight++;
     const deadline = AbortSignal.timeout(this.timeoutMs);
     const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     try {
-      const response = await this.fetchImpl(this.endpoint, {
+      const response = await this.fetchImpl(this.endpoint + path, {
         redirect: "error", cache: "no-store", signal: requestSignal,
         headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json" },
       });
-      if (!response.ok || Number(response.headers.get("content-length")) > RESPONSE_LIMIT) {
+      if (!response.ok || Number(response.headers.get("content-length")) > limit) {
         void response.body?.cancel().catch(() => undefined);
         return null;
       }
@@ -89,11 +111,11 @@ export class CollectorObservationClient {
           const { done, value } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > RESPONSE_LIMIT) return null;
+          if (size > limit) return null;
           text += decoder.decode(value, { stream: true });
         }
         requestSignal.throwIfAborted();
-        const parsed = snapshot.safeParse(JSON.parse(text + decoder.decode()));
+        const parsed = schema.safeParse(JSON.parse(text + decoder.decode()));
         return parsed.success ? parsed.data : null;
       } finally {
         void reader.cancel().catch(() => undefined);
