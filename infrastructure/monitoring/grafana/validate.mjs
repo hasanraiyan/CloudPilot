@@ -71,13 +71,16 @@ try {
   compose("config", "--quiet");
   compose("-f", monitor + "/docker-compose.metrics.yml", "-f", monitor + "/docker-compose.infrastructure.yml", "config", "--quiet");
   console.log("Base + Grafana and all-overlay Compose validation passed");
-  started = true;
-  try { compose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "240"); }
+started = true;
+  const upStartedAt = Date.now();
+  console.error(`[${new Date().toISOString()}] compose up --wait starting (wait-timeout 240s; grafana health start_period 120s)`);
+  try { const output = compose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "240"); if (output) console.error(output); }
   catch (error) {
     if (typeof error.stderr === "string") console.error(error.stderr.replaceAll(password, "[redacted]"));
     console.error(compose("ps", "-a"));
     throw Error("Isolated Compose startup failed");
   }
+  console.error(`[${new Date().toISOString()}] compose up healthy after ${((Date.now() - upStartedAt) / 1000).toFixed(1)}s`);
   const health = await json(grafana + "/api/health");
   assert.equal(health.database, "ok");
   assert.equal(health.version, "13.3.2");

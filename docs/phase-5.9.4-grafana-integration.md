@@ -209,3 +209,93 @@ The validator selects unused loopback ports, creates an isolated Compose project
 | Infrastructure collector on 9470–9472 | PID 51440 |
 
 Protected baseline includes full Docker IDs, image IDs, ports, service health, application/worker process times and the root environment hash. The four primary HTTP services and Prometheus readiness returned 200. Primary automatic recovery was false. Primary validation must also confirm the original six scrape targets and unchanged history after isolated cleanup.
+
+## Phase 5.9.4.B — Isolated runtime validation (actual evidence)
+
+Baseline HEAD `6b1a2b5`, tree clean. This phase diagnosed the interrupted first validation, made one evidence-based validator change, completed isolated runtime validation, and stopped before primary activation.
+
+### Diagnosis of the interrupted run
+The abandoned disposable project `cp594-766223e2-7e7d-4267-abd9-b9eb056321ab` was found with its Grafana container `70bb2e6b54ff` in `created` state and `StartedAt=0001-01-01T00:00:00Z` (never started) and its disposable Prometheus still `Up`. The earlier `9878f2399705` container was already gone. No OOM kill or crash was present; the prior run was interrupted during the `compose up --wait` window (Grafana health `start_period` 120 s plus first-boot plugin registration), not during a hang or resource failure. The abandoned project (containers, volumes, network) was removed with `compose -p <project> down --volumes` after confirming no validator process owned it; no primary volume or container was touched.
+
+### Change made
+`infrastructure/monitoring/grafana/validate.mjs`: added timestamped progress logging around the `compose up --wait` call (start line, then `healthy after Ns`) so a long first boot is distinguishable from a hang. No authentication, filesystem protection, resource limit, health-check or timeout value was weakened. The existing `--wait-timeout 240` proved sufficient (cold start 64.4 s).
+
+### Isolated run (actual)
+Run `cp594-8c2afdb8-2f81-41e9-8381-563f2c4988ac`, disposable Grafana on loopback `56924`, disposable Prometheus on `56925`, unique project/volumes, one-use private password.
+- Compose base+Grafana and all-overlay `config` both valid; `compose up --wait` healthy after **64.4 s**.
+- `GET /api/health` → `{database:"ok", version:"13.3.2"}`.
+- Anonymous `GET /api/search` → 401; wrong admin credentials → 401; authenticated settings confirm `auth.anonymous=false`, `allow_sign_up=false`, `snapshots.enabled=false`, `public_dashboards=false`.
+- Datasource `cloudpilot-prometheus` → `url=http://prometheus:9090`, `access=proxy`, health `OK`.
+- Dashboards (provisioned, stable UIDs, 6 nav links each, all links resolve, each loads 200): `cp-api-performance` 11, `cp-docker-containers` 13, `cp-health-recovery` 11, `cp-platform-overview` 17, `cp-postgresql` 12, `cp-redis` 10, `cp-worker-queues` 14 → **88 panels**.
+- Datasource queries: **102** executed through `/api/ds/query`, max latency **87.6 ms**, **22** returned no series in the window (observation availability, not an error; no primary or artificial workload was generated).
+- Restart persistence: `compose restart grafana` changed `StartedAt`; health returned ok; user preference (`timezone=utc`) and all 7 dashboards and the datasource survived; live `up{job="prometheus"}` still queryable.
+- Security posture (inspect): user `472` (non-root), `ReadonlyRootfs=true`, `Privileged=false`, `CapDrop=["ALL"]`, port `127.0.0.1:56924->3000` only; logs contained neither the password nor the Authorization header.
+- Cleanup: disposable project down + temp dir removed; no `cp594` containers or volumes remain.
+
+### Resource measurements
+- Cold start 64.4 s; warm restart completed within the 40 s post-restart wait (persistence verified).
+- Grafana 3.19% CPU, 382.9 MiB / 512 MiB; Prometheus 0.55% CPU, 28.18 MiB / 512 MiB. PID use stayed within the 128 limit (no throttling observed).
+- Grafana storage `/var/lib/grafana` = 5.5 MB. Datasource query max latency 87.6 ms.
+- The configured limits (1 CPU / 512 MiB / 128 PIDs) were sufficient; no limit was changed.
+
+### Protected infrastructure comparison
+Unchanged from the fresh baseline: Prometheus container `872fdaf97c7d` and volume `cloudpilot-monitoring_prometheus_data` intact; demo `f9144585eb87` and validation `64376e6449f1` remain `exited` with original `StartedAt` (pre-existing state, not modified); frontend PID 32716 and API PID 28480 unchanged; all six Prometheus targets UP; isolated head series 749 vs primary 1353 (primary history preserved); `AUTO_RECOVERY_ENABLED=false`; root `.env` untouched.
+
+### Primary activation and rollback (unchanged, requires approval)
+Activation (Grafana only, preserves Prometheus + volume):
+```powershell
+$env:CLOUDPILOT_GRAFANA_PASSWORD_FILE = Join-Path $env:LOCALAPPDATA 'CloudPilot/grafana.password'  # private, ACL-restricted, 32-byte random
+$base='infrastructure/monitoring/docker-compose.yml'; $app='infrastructure/monitoring/docker-compose.metrics.yml'; $infra='infrastructure/monitoring/docker-compose.infrastructure.yml'; $grafana='infrastructure/monitoring/docker-compose.grafana.yml'
+docker compose -f $base -f $app -f $infra -f $grafana config --quiet
+docker compose -f $base -f $app -f $infra -f $grafana up -d --no-deps --wait --wait-timeout 300 grafana
+```
+Rollback (Grafana only): `docker compose -f $base -f $app -f $infra -f $grafana rm -f grafana` (retains the Grafana volume, Prometheus and all six targets).
+
+### Decision
+PHASE 5.9.4 IMPLEMENTATION READY — ACTIVATION APPROVAL REQUIRED. Isolated runtime validation passed with observed evidence; primary Grafana was not activated.
+
+## Phase 5.9.4.C — Controlled primary activation (actual evidence)
+
+Primary Grafana activation was explicitly approved and performed from `6b1a2b5` with the 5.9.4.B validator/doc changes still uncommitted. No dashboard was rebuilt and isolated validation was not repeated.
+
+### Preflight
+Port 3001 free; no abandoned disposable Grafana resources; existing credential file absent. Protected baseline: Prometheus `872fdaf97c7d` (volume `cloudpilot-monitoring_prometheus_data`, head series 1353), demo `f9144585eb87` and validation `64376e6449f1` `exited` (preserved, not started), PostgreSQL `f887ca72cb1b` and Redis `3e42c98d87c9` running, frontend PID 32716, API PID 28480, all six targets UP, `AUTO_RECOVERY_ENABLED=false`.
+
+### Credentials
+A 32-byte base64url admin password was generated to `%LOCALAPPDATA%\CloudPilot\grafana.password` (ACL-restricted to the current account; never printed or committed). The file did not previously exist, so nothing was overwritten. Application (`metrics.token`) and infrastructure (`infra.token`) credentials were untouched; root `.env` unchanged.
+
+### Activation
+Combined base+application+infrastructure+Grafana Compose `config` and pinned `promtool check config` both passed. `docker compose … up -d --no-deps --wait --wait-timeout 300 grafana` created the `cloudpilot-monitoring_grafana_data` volume and started only Grafana, healthy after **37.9 s**. Prometheus was not recreated; no protected service was restarted. Grafana binds `127.0.0.1:3001` only; frontend stays on 3000.
+
+### Verification (primary)
+- `GET http://127.0.0.1:3001/api/health` → `{database:"ok", version:"13.3.2"}`.
+- Anonymous `GET /api/search` → 401; admin auth succeeds.
+- Datasource `cloudpilot-prometheus` → `http://prometheus:9090`, `access=proxy`, health `OK`; `count(up)` through the datasource = 6 (all existing targets visible).
+- 7 provisioned dashboards, stable UIDs, 6 navigation links each (all resolve), **88 panels** (11/13/11/17/12/10/14).
+- Representative live queries executed without error via `/api/ds/query`: platform `up`, API request rate, worker availability, Docker `cloudpilot_container_running` (2 slots), PostgreSQL connections, Redis clients, health checks.
+- Stopped demo/validation containers report `cloudpilot_container_running{slot="1"}=0` and `{slot="2"}=0` — they do **not** appear as healthy running containers. No artificial traffic, deployments, failures or recovery events were generated; automatic recovery stayed disabled.
+
+### Resource and security (primary)
+Grafana 3.38% CPU, 329.8 MiB / 512 MiB, 105 PIDs (limit 128); storage `/var/lib/grafana` 5.5 MB; representative datasource query latency well under 100 ms. Security (inspect): user `472` (non-root), `ReadonlyRootfs=true`, `Privileged=false`, `CapDrop=["ALL"]`, `no-new-privileges`, port `127.0.0.1:3001->3000` only. Prometheus after queries: 1.11% CPU, 48.1 MiB / 512 MiB (normal query-driven increase).
+
+### Protected infrastructure comparison
+No unauthorized change: Prometheus `872fdaf97c7d` and volume intact (head series 1353→1376 from normal health-check churn, not a regression); demo/validation still `exited` with original `StartedAt`; PostgreSQL/Redis unchanged; frontend PID 32716 and API PID 28480 unchanged; all six targets UP; `AUTO_RECOVERY_ENABLED=false`; root `.env` untouched. The only addition is the Grafana container and its volume. Pre-existing unavailability (demo 53143 and validation 63299 exited) is reported separately and is not an activation regression.
+
+### Access and dashboards
+Login at `http://127.0.0.1:3001` as `cloudpilot-admin`; the password is in the private file `%LOCALAPPDATA%\CloudPilot\grafana.password` (open it with your own account; it is never printed here). Dashboard URLs:
+- Platform Overview: http://127.0.0.1:3001/d/cp-platform-overview
+- API Performance: http://127.0.0.1:3001/d/cp-api-performance
+- Worker and BullMQ: http://127.0.0.1:3001/d/cp-worker-queues
+- Docker Containers: http://127.0.0.1:3001/d/cp-docker-containers
+- PostgreSQL: http://127.0.0.1:3001/d/cp-postgresql
+- Redis: http://127.0.0.1:3001/d/cp-redis
+- Health and Recovery: http://127.0.0.1:3001/d/cp-health-recovery
+
+### Rollback (Grafana only)
+`docker compose -f $base -f $app -f $infra -f $grafana rm -f grafana` removes only Grafana and retains its volume, Prometheus and all six targets. Never run `down --volumes` on the primary monitoring project.
+
+### Remaining limitations
+Observation-dependent panels (request rates, error rates, recovery counters) stay empty until real traffic/events occur; the admin password is first-start only (rotate explicitly if the volume is kept); Grafana is a loopback-only operator service (no public exposure, no anonymous access).
+
+### Decision
+PHASE 5.9.4 PASSED — PRIMARY GRAFANA ACTIVE.
