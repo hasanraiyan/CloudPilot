@@ -239,7 +239,12 @@ export class AlertScheduler {
       });
     } catch (error) {
       result.failures += 1;
-      this.logger.error("alert scheduler tick failed");
+      this.logger.error("alert scheduler tick failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        errorCode: typeof error === "object" && error !== null && "code" in error
+          ? String(error.code)
+          : "UNKNOWN",
+      });
     }
     return result;
   }

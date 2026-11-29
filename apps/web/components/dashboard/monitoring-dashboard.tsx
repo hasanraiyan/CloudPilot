@@ -9,6 +9,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDashboard } from "./dashboard-provider";
+import { monitoringTooltipTimestamp } from "./monitoring-model";
 import {
   chartSegments, DEPLOYMENT_CURRENT, DEPLOYMENT_HISTORY, formatMetric, monitoringMessage,
   PLATFORM_GROUPS, platformStepSeconds, useDeploymentMetric, useDeploymentOverview,
@@ -189,11 +190,13 @@ function MetricChart({ metric, series, cadenceMs, clockLabel }: {
           <XAxis dataKey="stamp" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(value: unknown) => timestamp(Number(value), true)} minTickGap={28} tick={{ fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
           <YAxis width={70} tickFormatter={(value: unknown) => formatMetric(Number(value), metric.unit)} tick={{ fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} />
           <ChartTooltip
-            labelFormatter={(value: unknown) => `${clockLabel} ${timestamp(Number(value))}`}
-            content={<ChartTooltipContent formatter={(value: unknown, name: unknown) => (
+            content={<ChartTooltipContent labelFormatter={(_label, entries) => {
+              const stamp = monitoringTooltipTimestamp(entries[0]?.payload);
+              return stamp === null ? "Time unavailable" : <time dateTime={new Date(stamp).toISOString()}>{clockLabel} {timestamp(stamp)}</time>;
+            }} formatter={(value: unknown, name: unknown) => (
               <div className="flex min-w-40 justify-between gap-3">
                 <span>{typeof name === "string" ? name : metric.label}</span>
-                <span className="font-mono tabular-nums">{formatMetric(Number(value), metric.unit)}</span>
+                <span className="font-mono tabular-nums">{formatMetric(typeof value === "number" ? value : null, metric.unit)}</span>
               </div>
             )} />}
           />

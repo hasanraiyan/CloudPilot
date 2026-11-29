@@ -679,7 +679,7 @@
     {
       "id": 10,
       "title": "API HTTP 5xx ratio",
-      "description": "No ratio is shown when request rate is zero or unavailable.",
+      "description": "Fixed 0–100% axis. No ratio is shown when request rate is zero or unavailable.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -709,6 +709,8 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
+          "min": 0,
+          "max": 1,
           "noValue": "No data",
           "color": {
             "mode": "palette-classic"

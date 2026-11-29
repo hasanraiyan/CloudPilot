@@ -1857,7 +1857,6 @@ async function start(): Promise<void> {
     try {
       alertScheduler = startAlertScheduler({
         env: process.env,
-        ownerId: workerId,
         logger: alertLogger,
         ...(workerMetrics ? { registry: workerMetrics.registry } : {}),
       });

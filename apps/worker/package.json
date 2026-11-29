@@ -10,6 +10,7 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
+    "predev": "npm --prefix ../.. run build:runtime-packages",
     "dev": "tsx watch src/worker.ts",
     "build": "tsc",
     "start": "node --enable-source-maps dist/worker.js",

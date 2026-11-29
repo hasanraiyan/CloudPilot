@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   chartSegments, DEPLOYMENT_CURRENT, DEPLOYMENT_HISTORY, deploymentPollMs, formatMetric,
   isMonitoringTerminal, maxPlatformRangeMs, monitoringKey, monitoringMessage, platformPollMs,
-  platformStepSeconds, pollingInterval, PLATFORM_GROUPS,
+  monitoringTooltipTimestamp, platformStepSeconds, pollingInterval, PLATFORM_GROUPS,
 } from "../components/dashboard/monitoring-model";
 
 test("platform grants remain server-defined and only known metrics are exposed", () => {
@@ -21,6 +21,21 @@ test("distinguishes real zero, absent memory limit, idle rates and percentage co
   assert.equal(formatMetric(150, "percentage"), "150%");
   assert.equal(formatMetric(1024 ** 2, "bytes"), "1 MiB");
   assert.equal(formatMetric(30, "milliseconds"), "30 ms");
+});
+
+test("keeps small nonzero rates visible and converts ratios once", () => {
+  assert.equal(formatMetric(0.004, "requests_per_second"), "0.004 req/s");
+  assert.equal(formatMetric(0.000009, "ratio"), "0.0009%");
+  assert.equal(formatMetric(0.00000002, "operations_per_second"), "2E-8 ops/s");
+  assert.equal(formatMetric(150.25, "percentage"), "150.25%");
+  assert.equal(formatMetric(Number.NaN, "percentage"), "—");
+});
+
+test("only chart payload timestamps can label a tooltip", () => {
+  assert.equal(monitoringTooltipTimestamp({ stamp: 1795889158000, series0: 1 }), 1795889158000);
+  for (const input of [undefined, { stamp: null }, { stamp: "0" }, { stamp: Infinity }, { stamp: 1e20 }, { label: "API" }]) {
+    assert.equal(monitoringTooltipTimestamp(input), null);
+  }
 });
 
 test("gaps preserve zero and never join backend identity segments", () => {

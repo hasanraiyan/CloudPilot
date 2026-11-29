@@ -50,7 +50,7 @@ Dashboard/notification-bell frontend integration was exercised via the existing 
 - `startAlertScheduler` returns `null` when disabled (`apps/worker/src/alerting/runtime.ts:115-117`); no pool is opened and no alert tables are touched.
 - Alert HTTP router returns `503 ALERTS_DISABLED` when persistence or API flag is off (`apps/api/src/alerting/http-router.ts:80-82`).
 - No root `.env` changes; no default-policy activation. Activation requires explicit opt-in env flags in an isolated process.
-- **No activation blockers.** Alerting remains off-by-default; nothing is enabled in the running services or root `.env`.
+- Alerting remains off by default. The activation blockers identified in the Step 5 continuation are recorded below.
 
 ## Step 7 - Safety compliance
 - Lease fencing: only the valid lease holder can commit; expired lease permits takeover; stale worker cannot overwrite (`leases.ts`, `persistence.ts`).
@@ -67,8 +67,8 @@ All 9 alert categories have both default rules and registered signal providers:
 
 | Category | Default rule(s) | Registered provider |
 |---|---|---|
-| CPU_HIGH | warning + critical | PrometheusSignalCollector (deployment CPU) |
-| MEMORY_HIGH | warning + critical | PrometheusSignalCollector (deployment memory) |
+| CPU_HIGH | warning + critical | Authenticated deployment collector history, when configured |
+| MEMORY_HIGH | warning + critical | Authenticated deployment collector snapshot, when configured |
 | DEPLOYMENT_UNHEALTHY | 1 | RuntimeHealthSignalCollector |
 | CONTAINER_STOPPED | 1 | RuntimeHealthSignalCollector |
 | WORKER_UNAVAILABLE | 1 | PrometheusSignalCollector (platform) |
@@ -81,10 +81,43 @@ Default rules (`packages/alerting/src/policies.ts`) are created `enabled=false` 
 
 ## Limitations
 - Provider and provisioning validation scripts were deleted after testing; reproducibility relies on re-running `remediation-pg.ts` and `api-store-validation.ts` against a fresh disposable DB (they assert a disposable identity and refuse port 5433).
-- Full live API server boot (Express + Redis + all middleware) was not exercised end-to-end; the API store layer was exercised directly against the disposable DB.
-- Frontend dashboard/bell UI interaction was not directly automated.
+- The earlier store-layer run was followed by the mounted Express and production-build browser checks below. These checks used an isolated API process and did not exercise Redis-dependent workflows.
 
 ## Readiness decision
-**READY.** Phase 5.9.7.E alerting provisioning, lifecycle, safety compliance, and API store behavior are validated against an isolated disposable database. Default-policy definitions (all 9 categories) and provisioning behavior confirmed. No changes to the primary database (port 5433), no root `.env` changes, no primary alert activation. Alerting remains disabled by default.
+**NOT READY for primary activation.** The isolated monitoring-staleness
+lifecycle passed. The project-scoped container-stopped claim reported in
+the 5.9.8 brief and a physical container failure and recovery remain
+unverified. The release build must also reliably include the final shared
+alerting package.
 
-Disposable infrastructure (`cloudpilot-alert-e1`) should be removed after validation.
+## Step 5 continuation — isolated end-to-end evidence
+
+Steps 1–4 were preserved. The original disposable container on port 55617
+disappeared before connection. The guard aborted that attempt without writes.
+The replacement was PostgreSQL 15 with tmpfs and a loopback-only mapping
+on port 59319. The harness verified the mapping, database name, role, server
+version and empty migration state before applying all 19 migrations. The
+isolated API process and separate scheduler child independently verified
+their effective Prisma and PostgreSQL connections before fixture writes.
+
+| Check | Result |
+| --- | --- |
+| Final policies | All 11 default rules across nine categories validated and were disabled by definition. No category is provider-only. A stale local distribution failed parity initially. Both isolated processes then used a temporary compilation of the final source. |
+| Automatic provisioning | Repeated reconciliation created the same four inactive platform rules and zero targets. Enabling the isolated staleness rule produced one target. Workspace tests from Steps 1–4 were retained. |
+| Sustained evaluations | The first sample advanced the streak with zero incidents. Three distinct fresh HTTP fixture observations opened one durable incident. |
+| API and production dashboard | Anonymous access returned 401. The authenticated desktop incident row opened its real timeline. The platform bell displayed one unresolved incident and its preview. |
+| Acknowledgement and deduplication | Browser acknowledgement stored the isolated actor and timestamp. A repeated POST preserved both and added no event. The incident stayed acknowledged while the breach continued. |
+| Recovery and history | Sustained recovery resolved the incident and preserved attribution. Further acknowledgement returned 409. Exactly one `OPENED`, `ACKNOWLEDGED`, and `RESOLVED` event remained. The browser displayed resolved history and zero unresolved alerts. |
+
+The existing Next.js production build used a loopback proxy restricted to the
+isolated API and an isolated authenticated session. The signal was controlled
+test input. It did not represent a physical outage. Alert flags were enabled
+only for the disposable processes as needed, and automatic recovery stayed
+disabled. The harness never used port 5433. No primary writes, migrations,
+environment edits, flag changes or service restarts were initiated.
+
+The browser session, isolated processes, temporary compilation and credentials,
+and disposable PostgreSQL container were removed. All six Prometheus targets
+were up afterward. The [reusable regression harness](../apps/worker/test/alerting/remediation-pg.ts)
+remains in the repository. The removed provider and provisioning scripts and
+Step 5 browser orchestration cannot be replayed exactly from the checkout.

@@ -156,19 +156,34 @@ export function monitoringMessage(source: unknown) {
 }
 
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+const smallNumber = new Intl.NumberFormat("en", { maximumSignificantDigits: 3 });
+const tinyNumber = new Intl.NumberFormat("en", { notation: "scientific", maximumSignificantDigits: 3 });
+
+function formatNumber(value: number) {
+  const magnitude = Math.abs(value);
+  if (magnitude > 0 && magnitude < 0.0001) return tinyNumber.format(value);
+  if (magnitude > 0 && magnitude < 0.01) return smallNumber.format(value);
+  return number.format(value);
+}
+
+export function monitoringTooltipTimestamp(row: unknown): number | null {
+  if (!row || typeof row !== "object" || !("stamp" in row)) return null;
+  return typeof row.stamp === "number" && Number.isFinite(row.stamp) &&
+    Math.abs(row.stamp) <= 8.64e15 ? row.stamp : null;
+}
 
 export function formatMetric(value: number | null, unit: string) {
   if (value === null || !Number.isFinite(value)) return "—";
-  if (unit === "ratio") return `${number.format(value * 100)}%`;
-  if (unit === "percentage") return `${number.format(value)}%`;
+  if (unit === "ratio") return `${formatNumber(value * 100)}%`;
+  if (unit === "percentage") return `${formatNumber(value)}%`;
   if (unit === "bytes") {
     const exponent = value > 0 ? Math.min(4, Math.max(0, Math.floor(Math.log(value) / Math.log(1024)))) : 0;
-    return `${number.format(value / 1024 ** exponent)} ${["B", "KiB", "MiB", "GiB", "TiB"][exponent]}`;
+    return `${formatNumber(value / 1024 ** exponent)} ${["B", "KiB", "MiB", "GiB", "TiB"][exponent]}`;
   }
   const suffix: Record<string, string> = {
     milliseconds: " ms", seconds: " s", requests_per_second: " req/s", operations_per_second: " ops/s",
   };
-  return number.format(value) + (suffix[unit] ?? "");
+  return formatNumber(value) + (suffix[unit] ?? "");
 }
 
 /** Call separately for every backend identity segment. */

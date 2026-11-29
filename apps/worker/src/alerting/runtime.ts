@@ -7,7 +7,7 @@
  */
 
 import { Counter as PromCounter, type Registry } from "@cloudpilot/metrics";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defaultPolicies } from "@cloudpilot/alerting";
 import { AlertScheduler } from "./scheduler.js";
@@ -84,7 +84,8 @@ export function createAlertReconciler(sql: SqlClient, supported: ReadonlySet<str
 
 export interface StartAlertSchedulerDeps {
   env: Record<string, string | undefined>;
-  ownerId: string;
+  /** Override for controlled scheduler replicas. Defaults to a PostgreSQL UUID. */
+  ownerId?: string;
   logger: AlertLogger;
   /** Existing worker prom-client registry; counters are registered when set. */
   registry?: Registry;
@@ -148,7 +149,7 @@ export function startAlertScheduler(deps: StartAlertSchedulerDeps): AlertSchedul
     registry,
     rules: new PrismaRuleStore(),
     incidents: new PrismaIncidentStore(),
-    ownerId: deps.ownerId,
+    ownerId: deps.ownerId ?? randomUUID(),
     logger: deps.logger,
     ...(metrics ? { metrics } : {}),
     ...(/^(true|1)$/i.test(deps.env.ALERT_PROVISION_DEFAULTS?.trim() ?? "")
