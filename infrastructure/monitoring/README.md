@@ -1,6 +1,6 @@
 # CloudPilot monitoring
 
-Prometheus is a local operator service at http://127.0.0.1:9090. It collects its own real metrics. CloudPilot application and infrastructure scrape targets will be added as those services gain dedicated metrics endpoints.
+Prometheus is a local operator service at http://127.0.0.1:9090. The base configuration collects Prometheus self-metrics. The application and infrastructure overlays add the six-target platform monitoring setup.
 
 Run these PowerShell commands from the repository root. The Compose file declares its own project, cloudpilot-monitoring.
 
@@ -67,3 +67,9 @@ docker compose -f $base -f $app -f $infra up -d --wait --wait-timeout 90 prometh
 ```
 
 Rollback removes only the infrastructure overlay: `docker compose -f $base -f $app up -d --force-recreate --wait prometheus` (retains the application overlay and the TSDB volume). Do not use `down --volumes` on the primary project. See the [Phase 5.9.3 infrastructure metrics report](../../docs/phase-5.9.3-infrastructure-metrics.md) for the security model, metric inventory, PromQL and activation/rollback procedure. Primary activation requires explicit approval.
+
+## Grafana operator dashboards
+
+Phase 5.9.4 provides a separate Grafana overlay and seven provisioned dashboards. Grafana is a local operator service on `http://127.0.0.1:3001`, and it queries Prometheus over the monitoring bridge. The dashboard JSON in `grafana/dashboards` is authoritative. Edit those files to update panels.
+
+Start primary Grafana only after approval. Use the existing application and infrastructure overlays plus `docker-compose.grafana.yml`, a separate private Grafana admin password file, and `up -d --no-deps --wait grafana`. The explicit service and `--no-deps` preserve the running Prometheus container. See the [Phase 5.9.4 report](../../docs/phase-5.9.4-grafana-integration.md) for the full commands, isolated validation, and rollback.

@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: CloudPilot operators
+    folder: CloudPilot
+    folderUid: cloudpilot
+    type: file
+    allowUiUpdates: false
+    editable: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

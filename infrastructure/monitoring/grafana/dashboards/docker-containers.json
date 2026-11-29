@@ -1,0 +1,1053 @@
+{
+  "uid": "cp-docker-containers",
+  "title": "CloudPilot Docker Containers",
+  "description": "Eight operator-assigned slots. History is limited to the observed container epoch at the end of the selected range.",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "cloudpilot",
+    "operators"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Platform Overview",
+      "url": "/d/cp-platform-overview",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "API Performance",
+      "url": "/d/cp-api-performance",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Worker & Queues",
+      "url": "/d/cp-worker-queues",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "PostgreSQL",
+      "url": "/d/cp-postgresql",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Redis",
+      "url": "/d/cp-redis",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Health & Recovery",
+      "url": "/d/cp-health-recovery",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "slot",
+        "label": "Runtime slot",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "cloudpilot-prometheus"
+        },
+        "definition": "label_values(cloudpilot_container_present, slot)",
+        "query": {
+          "query": "label_values(cloudpilot_container_present, slot)",
+          "refId": "variable-slot"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        },
+        "options": [],
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Collector and managed slots",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "title": "Docker collector",
+      "description": "Last Docker collection. Transport health is shown separately on Platform Overview.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"}",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Docker collection age",
+      "description": "Snapshots older than 45 seconds are hidden in resource panels.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"}",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Managed slots present",
+      "description": "Full Docker ownership, runtime labels and configured image must match.",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(cloudpilot_container_present{slot=~\"${slot:regex}\"}) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Absent",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "Present",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Running status",
+      "description": "Current verified status of each selected slot.",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(cloudpilot_container_running{slot=~\"${slot:regex}\"}) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Stopped or absent",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "Running",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "title": "Container start",
+      "description": "Docker StartedAt for the selected dashboard end epoch.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * (((cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45))",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeAsIso",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "title": "Restart count",
+      "description": "Docker restart count. Explicit operator restarts may not be included.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 5,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((cloudpilot_container_restarts_total{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "title": "Container resources",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "CPU utilization",
+      "description": "100% means one fully utilized logical CPU. A multicore workload can exceed 100%.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (((cloudpilot_container_cpu_utilization_ratio{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45))",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Cumulative CPU time",
+      "description": "Raw cumulative CPU seconds. This counter can reset on container restart or replacement.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((cloudpilot_container_cpu_usage_seconds_total{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Raw memory usage and configured limit",
+      "description": "Raw cgroup usage includes cache. Docker CLI may display cache-subtracted memory.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((cloudpilot_container_memory_usage_bytes{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Used · slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "((cloudpilot_container_memory_limit_bytes{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Limit · slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Memory utilization",
+      "description": "Only shown for a positive configured cgroup limit.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(((cloudpilot_container_memory_usage_bytes{slot=~\"${slot:regex}\"}) / (cloudpilot_container_memory_limit_bytes{slot=~\"${slot:regex}\"}) and ((cloudpilot_container_memory_limit_bytes{slot=~\"${slot:regex}\"}) > 0)) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Network receive throughput",
+      "description": "Summed interfaces. A rate window crossing a start epoch is omitted.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((rate(cloudpilot_container_network_receive_bytes_total{slot=~\"${slot:regex}\"}[$__rate_interval]) and on(job, instance, slot) (changes(cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"}[$__rate_interval]) == 0) and on(job, instance, slot) (count_over_time(cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"}[$__rate_interval]) >= 2)) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Network transmit throughput",
+      "description": "Counter rates handle resets and exclude windows crossing runtime epochs.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((rate(cloudpilot_container_network_transmit_bytes_total{slot=~\"${slot:regex}\"}[$__rate_interval]) and on(job, instance, slot) (changes(cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"}[$__rate_interval]) == 0) and on(job, instance, slot) (count_over_time(cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"}[$__rate_interval]) >= 2)) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Container uptime",
+      "description": "Time since verified start. Historical points must match the epoch at the dashboard end.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((cloudpilot_container_uptime_seconds{slot=~\"${slot:regex}\"}) and on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} == on(job, instance, slot) (cloudpilot_container_start_timestamp_seconds{slot=~\"${slot:regex}\"} @ end()))) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-containers\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-containers\"} < 45)",
+          "legendFormat": "Slot {{slot}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

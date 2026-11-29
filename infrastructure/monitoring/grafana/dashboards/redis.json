@@ -1,0 +1,838 @@
+{
+  "uid": "cp-redis",
+  "title": "CloudPilot Redis",
+  "description": "Memory, clients and keyspace activity from allowlisted INFO sections.",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "cloudpilot",
+    "operators"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Platform Overview",
+      "url": "/d/cp-platform-overview",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "API Performance",
+      "url": "/d/cp-api-performance",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Worker & Queues",
+      "url": "/d/cp-worker-queues",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Containers",
+      "url": "/d/cp-docker-containers",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "PostgreSQL",
+      "url": "/d/cp-postgresql",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Health & Recovery",
+      "url": "/d/cp-health-recovery",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Availability and memory",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "title": "Redis backend",
+      "description": "Last authenticated Redis INFO collection.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"}",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Redis collection age",
+      "description": "Seconds since the last successful observation.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"}",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Connected clients",
+      "description": "Redis connected_clients excludes replicas.",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(cloudpilot_redis_connected_clients) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Redis uptime",
+      "description": "Uptime of the Redis server.",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(cloudpilot_redis_uptime_seconds) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "title": "Used memory and configured maximum",
+      "description": "A configured maximum of zero means no limit; the limit series is omitted.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(cloudpilot_redis_memory_used_bytes) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Used memory",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(cloudpilot_redis_max_memory_bytes > 0) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Maximum",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Memory utilization",
+      "description": "Shown when a positive maxmemory is configured.",
+      "type": "gauge",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((cloudpilot_redis_memory_used_bytes) / (cloudpilot_redis_max_memory_bytes) and ((cloudpilot_redis_max_memory_bytes) > 0)) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      }
+    },
+    {
+      "id": 8,
+      "title": "Traffic and keyspace",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "Commands and operations per second",
+      "description": "Counter rate and Redis instantaneous measurement have different averaging windows.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(rate(cloudpilot_redis_commands_processed_total[$__rate_interval])) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Command counter rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(cloudpilot_redis_operations_per_second) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Redis instant operations",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Cache hits and misses",
+      "description": "Redis keyspace activity without exposing keys or values.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(rate(cloudpilot_redis_keyspace_hits_total[$__rate_interval])) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Hits",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(rate(cloudpilot_redis_keyspace_misses_total[$__rate_interval])) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Misses",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Cache hit ratio",
+      "description": "No ratio is shown without cache activity.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((rate(cloudpilot_redis_keyspace_hits_total[$__rate_interval])) / ((rate(cloudpilot_redis_keyspace_hits_total[$__rate_interval]) + rate(cloudpilot_redis_keyspace_misses_total[$__rate_interval]))) and (((rate(cloudpilot_redis_keyspace_hits_total[$__rate_interval]) + rate(cloudpilot_redis_keyspace_misses_total[$__rate_interval]))) > 0)) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Hit ratio",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Evicted and expired keys",
+      "description": "Redis cumulative event counters converted to rates.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cloudpilot-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(rate(cloudpilot_redis_evicted_keys_total[$__rate_interval])) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Evicted",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "(rate(cloudpilot_redis_expired_keys_total[$__rate_interval])) and on(job, instance) (cloudpilot_infra_backend_up{job=\"cloudpilot-redis\"} == 1) and on(job, instance) (time() - cloudpilot_infra_last_success_timestamp_seconds{job=\"cloudpilot-redis\"} < 45)",
+          "legendFormat": "Expired",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cloudpilot-prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 9,
+            "spanNulls": false,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}
