@@ -167,6 +167,8 @@ model User {
   githubAppsInstalled GitHubInstallation[] @relation("GitHubInstallationInstaller")
   githubAppStates     GitHubAppState[]
   triggeredDeployments Deployment[]        @relation("DeploymentTriggeredBy")
+  acknowledgedAlerts  AlertIncident[]      @relation("AlertAcknowledgedBy")
+  alertEvents         AlertEvent[]         @relation("AlertEventActor")
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
@@ -221,6 +223,8 @@ model Workspace {
   deployments         Deployment[]
   deploymentOutboxEvents DeploymentOutboxEvent[]
   auditLogs           AuditLog[]
+  alertRules          AlertRule[]
+  alertIncidents      AlertIncident[]
   githubInstallations GitHubInstallation[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -880,4 +884,156 @@ model DeploymentRecoveryAttempt {
   @@unique([workspaceId, projectId, deploymentId, idempotencyKey], map: "dra_deployment_idempotency_key")
   @@index([workspaceId, projectId, deploymentId, runtimeInstanceId, generation, createdAt], map: "dra_state_time_idx")
   @@map("deployment_recovery_attempts")
+}
+
+// ==================================================
+// Alerting foundation (Phase 5.9.7.A)
+// Durable, workspace-isolated alerting. All values are
+// bounded/typed; no executable expressions are stored.
+// Platform-scoped incidents carry a null workspaceId.
+// ==================================================
+
+enum AlertCategory {
+  CPU_HIGH
+  MEMORY_HIGH
+  DEPLOYMENT_UNHEALTHY
+  CONTAINER_STOPPED
+  WORKER_UNAVAILABLE
+  POSTGRESQL_UNAVAILABLE
+  REDIS_UNAVAILABLE
+  MONITORING_DATA_STALE
+  RECOVERY_FAILED
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum AlertState {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum AlertScope {
+  PLATFORM
+  WORKSPACE
+}
+
+enum AlertComparison {
+  GT
+  GTE
+  LT
+  LTE
+}
+
+enum AlertMetricUnit {
+  ratio
+  percentage
+  count
+  seconds
+  milliseconds
+  connections
+  bytes
+  operations_per_second
+  requests_per_second
+}
+
+enum AlertEventType {
+  OPENED
+  ACKNOWLEDGED
+  RESOLVED
+  UPDATED
+}
+
+/// Validated alert policy. Thresholds are typed, bounded values
+/// expressed in `unit` (or `thresholdUnit` when it differs, in
+/// which case the value is normalized exactly once). Inactive by
+/// default; a rule never executes anything.
+model AlertRule {
+  id                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                 String
+  description          String?
+  category             AlertCategory
+  scope                AlertScope
+  workspaceId          String?         @db.Uuid
+  projectId            String?         @db.Uuid
+  severity             AlertSeverity
+  unit                 AlertMetricUnit
+  comparison           AlertComparison?
+  threshold            Float?
+  thresholdUnit        AlertMetricUnit?
+  recoveryThreshold    Float?
+  windowSeconds        Int
+  requiredObservations Int
+  recoveryObservations Int
+  enabled              Boolean         @default(false)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @default(now()) @updatedAt
+  workspace            Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  incidents            AlertIncident[]
+
+  @@unique([id, workspaceId], map: "ar_id_ws_key")
+  @@index([scope, enabled], map: "ar_scope_enabled_idx")
+  @@index([workspaceId], map: "ar_ws_idx")
+  @@index([projectId], map: "ar_project_idx")
+  @@map("alert_rules")
+}
+
+/// Durable alert occurrence. At most one unresolved (ACTIVE or
+/// ACKNOWLEDGED) incident may exist per fingerprint; enforced by a
+/// partial unique index in the migration. Resolved incidents are
+/// retained and excluded from the uniqueness guarantee.
+model AlertIncident {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ruleId            String          @db.Uuid
+  fingerprint       String
+  scope             AlertScope
+  workspaceId       String?         @db.Uuid
+  projectId         String?         @db.Uuid
+  deploymentId      String?         @db.Uuid
+  runtimeInstanceId String?         @db.Uuid
+  runtimeGeneration Int?
+  severity          AlertSeverity
+  state             AlertState      @default(ACTIVE)
+  occurrenceCount   Int             @default(1)
+  latestValue       Float?
+  latestUnit        AlertMetricUnit?
+  firstObservedAt   DateTime
+  lastObservedAt    DateTime
+  acknowledgedAt    DateTime?
+  acknowledgedBy    String?         @db.Uuid
+  resolvedAt        DateTime?
+  resolutionReason  String?
+  metadata          Json?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @default(now()) @updatedAt
+  rule              AlertRule       @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  workspace         Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  acknowledgedByUser User?          @relation("AlertAcknowledgedBy", fields: [acknowledgedBy], references: [id], onDelete: SetNull)
+  events            AlertEvent[]
+
+  @@index([state, scope, severity, firstObservedAt], map: "ai_state_scope_sev_time_idx")
+  @@index([workspaceId, state], map: "ai_ws_state_idx")
+  @@index([ruleId, state], map: "ai_rule_state_idx")
+  @@index([fingerprint], map: "ai_fingerprint_idx")
+  @@map("alert_incidents")
+}
+
+/// Append-only incident lifecycle history. Rows are inserted, never
+/// updated or deleted by application code.
+model AlertEvent {
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  incidentId String         @db.Uuid
+  type       AlertEventType
+  actorId    String?        @db.Uuid
+  metadata   Json?
+  createdAt  DateTime       @default(now())
+  incident   AlertIncident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor      User?          @relation("AlertEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([incidentId, createdAt], map: "ae_incident_time_idx")
+  @@map("alert_events")
 }
