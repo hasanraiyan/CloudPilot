@@ -1,6 +1,13 @@
-import { Activity } from "lucide-react";
 import { DashboardPageShell } from "@/components/dashboard/page-shell";
-import { DashboardEmptyState } from "@/components/dashboard/empty-state";
+import { MonitoringDashboard } from "@/components/dashboard/monitoring-dashboard";
+
+// Private monitoring content renders after the dashboard session resolves.
+export const instant = false;
+
 export default function MonitoringPage() {
-  return <DashboardPageShell breadcrumb="Monitoring" title="Monitoring" description="Service health and operational signals."><DashboardEmptyState icon={Activity} title="Monitoring not configured" description="No live metrics or health data are available in this preview." /></DashboardPageShell>;
+  return (
+    <DashboardPageShell breadcrumb="Monitoring">
+      <MonitoringDashboard />
+    </DashboardPageShell>
+  );
 }
