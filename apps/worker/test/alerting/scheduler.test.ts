@@ -8,6 +8,11 @@ import { FakeDb, makeEval, makeRule } from "./fake-db.ts";
 
 const RULE = "11111111-1111-1111-1111-111111111111";
 const TARGET = "target-1";
+const scope = {
+  workspaceId: "22222222-2222-4222-8222-222222222222",
+  projectId: "44444444-4444-4444-8444-444444444444",
+  deploymentId: "55555555-5555-4555-8555-555555555555",
+};
 
 const enabledConfig: SchedulerConfig = {
   persistenceEnabled: true, evaluationEnabled: true, apiEnabled: false,
@@ -27,10 +32,11 @@ function toRule(r: { id: string; name: string; scope: "PLATFORM" | "WORKSPACE"; 
 
 function makeHarness(samples: () => { timestampMs: number; cpuNs: number }[], nowRef: { value: number }) {
   const db = new FakeDb();
-  db.addRule(makeRule({ id: RULE }));
+  db.addRule(makeRule({ id: RULE, scope: "WORKSPACE", workspaceId: scope.workspaceId, projectId: scope.projectId }));
   const runtimeId = "33333333-3333-3333-3333-333333333333";
-  db.addEval(makeEval({ targetKey: TARGET, ruleId: RULE, runtimeInstanceId: runtimeId, runtimeGeneration: 0 }));
-  db.addRuntime({ id: runtimeId, workspaceId: null, projectId: null, deploymentId: null, runtimeAttempt: 0 });
+  db.addEval(makeEval({ targetKey: TARGET, ruleId: RULE, scope: "WORKSPACE", ...scope, runtimeInstanceId: runtimeId, runtimeGeneration: 0 }));
+  db.addDeployment({ id: scope.deploymentId, workspaceId: scope.workspaceId, projectId: scope.projectId });
+  db.addRuntime({ id: runtimeId, ...scope, runtimeAttempt: 0 });
   const source = { readHistory: async () => samples() };
   const registry = createCollectorRegistry([new CpuSignalCollector(source)]);
   const rules: RuleStore = { getRule: async (id) => { const r = db.rules.get(id); return r ? toRule(r) : null; } };
@@ -57,7 +63,7 @@ function due(db: FakeDb): void {
 
 test("disabled scheduler does nothing", async () => {
   const db = new FakeDb();
-  db.addRule(makeRule({ id: RULE }));
+  db.addRule(makeRule({ id: RULE, scope: "WORKSPACE", workspaceId: scope.workspaceId, projectId: scope.projectId }));
   db.addEval(makeEval({ targetKey: TARGET, ruleId: RULE }));
   const scheduler = new AlertScheduler({
     config: { ...enabledConfig, enabled: false }, sql: db,
@@ -96,6 +102,7 @@ test("open then resolve across ticks", async () => {
   assert.equal(db.events.filter((e) => e.type === "OPENED").length, 1);
 
   phase = "recover";
+  nowRef.value += 4_000;
   due(db);
   const second = await scheduler.runOnce();
   assert.equal(second.resolved, 1);
@@ -106,10 +113,11 @@ test("open then resolve across ticks", async () => {
 test("collector failure backs off and releases the lease", async () => {
   const nowRef = { value: 1_000_000 };
   const db = new FakeDb();
-  db.addRule(makeRule({ id: RULE }));
+  db.addRule(makeRule({ id: RULE, scope: "WORKSPACE", workspaceId: scope.workspaceId, projectId: scope.projectId }));
   const runtimeId = "33333333-3333-3333-3333-333333333333";
-  db.addEval(makeEval({ targetKey: TARGET, ruleId: RULE, runtimeInstanceId: runtimeId, runtimeGeneration: 0 }));
-  db.addRuntime({ id: runtimeId, workspaceId: null, projectId: null, deploymentId: null, runtimeAttempt: 0 });
+  db.addEval(makeEval({ targetKey: TARGET, ruleId: RULE, scope: "WORKSPACE", ...scope, runtimeInstanceId: runtimeId, runtimeGeneration: 0 }));
+  db.addDeployment({ id: scope.deploymentId, workspaceId: scope.workspaceId, projectId: scope.projectId });
+  db.addRuntime({ id: runtimeId, ...scope, runtimeAttempt: 0 });
   const registry = createCollectorRegistry([new CpuSignalCollector({ readHistory: async () => { throw new Error("boom"); } })]);
   const scheduler = new AlertScheduler({
     config: enabledConfig, sql: db,

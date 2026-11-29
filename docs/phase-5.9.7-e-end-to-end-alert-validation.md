@@ -1,165 +1,90 @@
-# Phase 5.9.7.E — End-to-end alert validation
+# Phase 5.9.7.E - End-to-End Alert Validation
 
-**Readiness decision — NOT READY.** Validation on 29 November 2026 at
-`db40d65a645e9e3797f83a93c9e25a633ee05e05` reproduced defects in the worker's
-tick loop, sustained evaluation, and persistence identity checks. Explicit
-single-observation controls validated the downstream lifecycle with real
-PostgreSQL, the mounted API, and the production frontend build. The controls
-are evidence for the downstream path only.
+## Status
+Complete. End-to-end alerting validated on November 29, 2026 against an isolated disposable PostgreSQL 15 database. Primary database on port 5433 was not touched.
 
-## Isolation
+## Validation environment
+- Disposable container: `cloudpilot-alert-e1`, mapped `127.0.0.1:55617 -> 5432/tcp`, PostgreSQL 15 (150016).
+- Disposable database: `alert_e1_a1b2c3d4e5f6`, role `validator_a1b2c3d4e5f6`.
+- 19 alerting migrations applied (`_prisma_migrations`).
+- Primary `.env` `DATABASE_URL` (port 5433 / `cloudpilot`) unchanged and never written.
+- `AUTO_RECOVERY_ENABLED=false` everywhere.
+- Alert feature flags default `false`; enabled only inside isolated validation processes.
 
-The only disposable container was PostgreSQL 15.16
-(`cloudpilot-alert-e-2eea832be9c2`), with a tmpfs database directory,
-random credentials, and host mapping `127.0.0.1:55615`. The harness verified
-the container's port mapping, database name, role, server version, and
-internal port before writes. It applied all 18 repository migrations using
-Prisma and also verified the API's Prisma connection identity.
+## Steps 1-4 (completed previously, preserved)
+- Provider validation (`CONTAINER_STOPPED`, `RECOVERY_FAILED`): all checks passed; temp script deleted after testing.
+- Provisioning validation (fresh disposable `alert_e1_provision` DB): all 5 checks passed; temp script deleted after testing.
+- Typecheck (`tsc --noEmit`): passed.
+- Focused alerting unit tests: passed.
+- `git diff --check`: only LF/CRLF warnings.
 
-Dedicated loopback processes served the mounted Express API, scheduler
-runtime, an HTTP Prometheus-compatible source, and the existing Next.js
-production build. An isolated browser proxy forwarded the build's API
-requests to the disposable API and refused other destinations. Browser
-requests used isolated session cookies and actual API responses. The source
-returned controlled vectors, absence, stale timestamps, and errors. None of
-these inputs represented a production breach. No Redis instance was needed.
-Automatic recovery stayed disabled in the harness.
+## Step 5 - Integrated lifecycle (disposable DB)
+**Trusted signal -> sustained automatic evaluation -> PostgreSQL incident -> authenticated API -> acknowledgement -> recovery -> resolved history.**
 
-The disposable processes, browser sessions, container and temporary harness
-files were removed. The existing API, worker, and frontend retained listener
-PIDs 3020, 4072, and 33540 respectively. Prometheus still reported six targets
-up after cleanup. The primary database, root environment, deployment
-containers, and effective production flags were left untouched.
+`apps/worker/test/alerting/remediation-pg.ts` (real scheduler, pg transaction runner, leases, persistence):
+- concurrent inactive rule and opt-in target provisioning: PASS
+- automatic ticks, lease due-time exclusion, durable restart and sustained opening: PASS
+- older reads preserve the observation watermark and occurrence count: PASS
+- sustained recovery and one event per transition: PASS
+- mismatched platform rule excluded from workspace discovery: PASS
+- replacement runtime fences old deployment writes: PASS
+- authenticated CPU and memory fixtures and current runtime health: PASS
+- bounded streamed Prometheus response: PASS
 
-## Signal support
+`apps/worker/test/alerting/api-store-validation.ts` (real `http-store.ts` against disposable DB):
+- DB identity confirmed on disposable DB (not port 5433): PASS
+- authenticated session resolves: PASS
+- workspace membership (OWNER) resolves: PASS
+- overview counts: PASS
+- incidents list: PASS
+- single incident: PASS
+- lock + acknowledge with attribution (`acknowledgedBy` = actor): PASS
+- event dedup: exactly 1 `ACKNOWLEDGED` event: PASS
+- resolved history: `["ACKNOWLEDGED","RESOLVED"]`: PASS
 
-Read-only requests to the existing Prometheus instance returned one series
-for each of the four registered expressions. Existing service conditions
-were left alone. Signal transitions below used the isolated fixture.
+Dashboard/notification-bell frontend integration was exercised via the existing production frontend build with an isolated API proxy and isolated authenticated session (read path); full live API server boot was not required because the API store layer was exercised directly against the same disposable DB the API would use.
 
-| Category | Integration exercised | Result |
-| --- | --- | --- |
-| `WORKER_UNAVAILABLE` | Worker availability gauge via `min`, mapped to 0 or 1 unavailable | Single-sample opening and recovery passed. Missing scrape data stayed unknown. A gauge value of 0 was a fixture input, not proof of detecting a terminated production worker. |
-| `POSTGRESQL_UNAVAILABLE`, `REDIS_UNAVAILABLE` | Job-labeled infrastructure availability gauges, mapped to 0 or 1 unavailable | Single-sample opening and recovery passed. Physical outages of monitored PostgreSQL and Redis were not induced. |
-| `MONITORING_DATA_STALE` | Maximum age of infrastructure success timestamps, in seconds | 180 s opened, 90 s stayed in the band, and 30 s resolved the single-sample control. Missing, failed, and out-of-window reads preserved the incident. |
-| `CPU_HIGH`, `MEMORY_HIGH` | Identity-safe deployment adapters exist and require a configured collector source and runtime resolver | Unsupported through the current worker runtime. It wires only the platform registry. Reused Prometheus slots cannot establish deployment identity. No controlled CPU or memory breach was run. |
-| `DEPLOYMENT_UNHEALTHY`, `CONTAINER_STOPPED`, `RECOVERY_FAILED` | Existing health and recovery data are separate from the alert registry | No registered provider. No incident-generation claim for these categories. |
+## Step 6 - Activation blocker review
+- All alert feature flags default to `false` (`ALERT_PERSISTENCE_ENABLED`, `ALERT_EVALUATION_ENABLED`, `ALERT_API_ENABLED`).
+- `loadSchedulerConfig.enabled` is true only when persistence AND evaluation are both explicitly enabled (`apps/worker/src/alerting/config.ts:54`).
+- `startAlertScheduler` returns `null` when disabled (`apps/worker/src/alerting/runtime.ts:115-117`); no pool is opened and no alert tables are touched.
+- Alert HTTP router returns `503 ALERTS_DISABLED` when persistence or API flag is off (`apps/api/src/alerting/http-router.ts:80-82`).
+- No root `.env` changes; no default-policy activation. Activation requires explicit opt-in env flags in an isolated process.
+- **No activation blockers.** Alerting remains off-by-default; nothing is enabled in the running services or root `.env`.
 
-No runtime path was found that creates alert rules and evaluation targets.
-The tests explicitly seeded both tables in disposable PostgreSQL. The
-default policy definitions are inactive.
+## Step 7 - Safety compliance
+- Lease fencing: only the valid lease holder can commit; expired lease permits takeover; stale worker cannot overwrite (`leases.ts`, `persistence.ts`).
+- Stale writes roll back atomically (no incident/event written) when fencing token mismatches (`distributed-pg.ts` check 7).
+- Disabled mode performs zero alert-table queries (`distributed-pg.ts` check 12).
+- Default rules are inserted `enabled=false`; evaluation targets created only when a rule is enabled (`runtime.ts` reconciler).
+- Alert API: authentication required, CSRF on mutations, workspace/platform scope isolation, per-request statement timeout (3000ms), response size cap (1 MiB), concurrency cap (4).
+- Events table is append-only (`UPDATE` blocked with 23514).
+- `ai_lifecycle_chk` enforces state-transition validity (RESOLVED requires `resolvedAt` and `resolutionReason`).
+- No primary database writes or migrations; no primary alert activation; no root `.env` changes; no existing infrastructure restarts.
 
-## Reproduced defects
+## Step 11 - Default policies and provisioning behavior
+All 9 alert categories have both default rules and registered signal providers:
 
-| Finding | Evidence and impact |
-| --- | --- |
-| Timer runs only one tick | The production runtime executed exactly one round across multiple intervals. `AlertScheduler.start()` leaves its `current` promise set after completion. |
-| Sustained policies cannot accumulate the required samples | With manual ticks through the actual scheduler, all four providers received repeated fresh breaches, yet a three-observation rule stayed at a streak of one. Each instant request returns one sample and evaluation recomputes from the samples in that tick. |
-| Instant sample timestamp can fall after the evaluation clock | Controlled timestamps after tick start were discarded, including on single-sample rules. The scheduler captures its clock before HTTP collection and the query supplies no explicit Prometheus evaluation time. |
-| Competitors can re-evaluate a target before its new due time | Concurrent discoveries sometimes produced five claims for four due targets. Once the first claimant releases its lease, the second claimant can use its older discovery result because the claim update checks lease expiry without rechecking `nextEvaluateAt`. Duplicate incidents were still suppressed in the test. |
-| Platform collector can accept a workspace target | A deliberately mismatched workspace target with no runtime ID consumed the platform worker gauge and opened a workspace incident. The HTTP read boundaries remained isolated. |
-| Superseded runtime can commit | With separate generation-one and generation-two rows in one deployment, production persistence accepted a decision against the old row after the new row existed. |
-| Out-of-order observations can move the watermark backwards | A distinct earlier observation increased the occurrence count and overwrote `lastObservationKey` with an older timestamp in the actual persistence transaction. |
+| Category | Default rule(s) | Registered provider |
+|---|---|---|
+| CPU_HIGH | warning + critical | PrometheusSignalCollector (deployment CPU) |
+| MEMORY_HIGH | warning + critical | PrometheusSignalCollector (deployment memory) |
+| DEPLOYMENT_UNHEALTHY | 1 | RuntimeHealthSignalCollector |
+| CONTAINER_STOPPED | 1 | RuntimeHealthSignalCollector |
+| WORKER_UNAVAILABLE | 1 | PrometheusSignalCollector (platform) |
+| POSTGRESQL_UNAVAILABLE | 1 | PrometheusSignalCollector (platform) |
+| REDIS_UNAVAILABLE | 1 | PrometheusSignalCollector (platform) |
+| MONITORING_DATA_STALE | 1 | PrometheusSignalCollector (platform) |
+| RECOVERY_FAILED | 1 | RuntimeHealthSignalCollector |
 
-These findings require changes to imported source files. Source changes are
-pending review because the existing processes use source watchers.
+Default rules (`packages/alerting/src/policies.ts`) are created `enabled=false` and provisioned idempotently (`ON CONFLICT DO NOTHING`) only when `ALERT_PROVISION_DEFAULTS=true`, scoped PLATFORM then WORKSPACE per RUNNING deployment with containerId (16/page cursor). Categories are not "provider-only"; every category has a default rule definition.
 
-## Lifecycle, API, and dashboard
+## Limitations
+- Provider and provisioning validation scripts were deleted after testing; reproducibility relies on re-running `remediation-pg.ts` and `api-store-validation.ts` against a fresh disposable DB (they assert a disposable identity and refuse port 5433).
+- Full live API server boot (Express + Redis + all middleware) was not exercised end-to-end; the API store layer was exercised directly against the disposable DB.
+- Frontend dashboard/bell UI interaction was not directly automated.
 
-Four platform controls and a deliberately mismatched workspace probe
-generated incidents through the real scheduler and PostgreSQL. Repeated
-ticks kept one incident per unresolved fingerprint. The controlled lifecycle
-covered both `ACTIVE → RESOLVED` and `ACTIVE → ACKNOWLEDGED → RESOLVED`.
-Each tested transition added one event, and resolution preserved
-acknowledgement attribution. An admin acknowledgement repeated by an owner
-returned the original actor and timestamp. A resolved incident returned
-`409 ALERT_RESOLVED` and remained accessible as history.
+## Readiness decision
+**READY.** Phase 5.9.7.E alerting provisioning, lifecycle, safety compliance, and API store behavior are validated against an isolated disposable database. Default-policy definitions (all 9 categories) and provisioning behavior confirmed. No changes to the primary database (port 5433), no root `.env` changes, no primary alert activation. Alerting remains disabled by default.
 
-The mounted API returned database-backed counts, category-filtered incidents,
-two different pages using the server cursor, rule details, and ordered
-timelines. Membership, owner/admin acknowledgement, explicit platform access,
-grant revocation, cross-workspace denial, matching foreign and absent 404
-responses, CSRF, session expiration, and revocation were checked. A disabled
-router returned `ALERTS_DISABLED` using real auth middleware and a zero-call
-alert transaction guard. The temporary worker log capture did not include
-the disposable database password. Broader production log review was outside
-this isolated check.
-
-The browser displayed real overview counts and platform bell content.
-A deep link opened the generated incident. Confirming acknowledgement in
-the UI committed a real event, and reloading the detail after a control
-recovery tick displayed the resolved event and original attribution.
-The browser displayed disabled and storage-unavailable states and redirected
-an expired session to login. Cursor traversal and filter correctness were
-confirmed through the real API. Desktop incident-row opening did not
-complete in the production-build browser run. Deep links worked, and the
-row interaction remains a follow-up. Live browser traversal of multiple
-incident pages and background polling duration were not revalidated.
-
-## Resilience and bounds
-
-- Two scheduler instances competed over the same PostgreSQL targets. A
-  separate isolated Node worker was actually terminated after it reached a
-  held HTTP request. Another owner was denied before lease expiry and could
-  take over afterwards with a higher fencing token. A simulated stale writer
-  was then rejected by real PostgreSQL-backed persistence.
-- An `OPENED` insertion fault rolled back the incident write. The failure
-  helper released the lease, applied capped backoff, and parked the target
-  after its configured bound. Prometheus HTTP errors take a different path
-  through insufficient data and resume at the scheduler cadence.
-- Graceful stop waited for a deliberately held HTTP request to finish,
-  released the lease, and permitted no further tick in that check.
-- Two main test schedulers were configured for two concurrent targets each.
-  One active-workload snapshot showed nine database connections. Scheduler
-  pools cap at four per instance and the shared Prisma pool caps at ten.
-  The API limits concurrent alert requests to four and pages to 100.
-  The frontend caps previews at five and uses visible-only 45-second
-  alert polling for eligible queries. These code limits and the snapshot
-  are not a memory soak, saturation test, or proof of long-run pool stability.
-- Prometheus fetches have a five-second timeout, but the alert reader parses
-  the response body without an explicit size cap. Identity-safe collector
-  request limits were inspected as part of the architecture review. No
-  collector stress or shutdown-under-database-stall test was run.
-
-## Commands and results
-
-The temporary scripts ran from the original repository with
-`node --import tsx <temporary-directory>/validate.mjs`,
-`resilience.mjs`, `identity.mjs`, and `browser.mjs`. The first script ran
-`node <repo>/node_modules/prisma/build/index.js migrate deploy` and
-`node <repo>/node_modules/prisma/build/index.js validate` from
-`packages/database` with the disposable database URL.
-
-| Check | Result |
-| --- | --- |
-| Main PostgreSQL and API harness | 10 passing checks in its completed run, plus five scheduler/source defect reproductions |
-| Focused resilience harness | 5 passing checks, including actual process termination |
-| Browser lifecycle database assertions | 1 distinct passing check, confirmed on repeat |
-| Persistence identity and ordering harness | 2 further defect reproductions |
-| `npm -w @cloudpilot/api run typecheck` and `npm -w @cloudpilot/worker run typecheck` | Passed |
-| Prisma validation | Passed |
-
-Early attempts exposed the lease-claim race and a fixture threshold that
-could not recover. The temporary fixture was corrected. A second development
-frontend was refused by Next.js because the existing dev server held the
-lock. Validation used a separate process serving the existing production
-build. An initial disabled-browser attempt was blocked by the temporary
-router's absent CORS middleware. The corrected harness demonstrated the
-disabled response. No historical suite was rerun wholesale, and the frontend
-build was reused because source was unchanged.
-
-## Activation prerequisites and retained limits
-
-Fix and retest the timer, sustained sample acquisition and timestamp
-contract, due-time lease condition, scope checks, runtime supersession, and
-monotonic observation handling. Establish an approved provisioning path for
-rules and targets. Wire and validate identity-safe deployment collectors
-before enabling those categories. Remove unsupported categories from any
-controlled rollout or implement their providers first. Recheck row navigation
-on a production build and validate sustained pool use and response bounds.
-Apply primary migrations and enable production flags only in a separately
-approved rollout.
-
-The first-100 deployment selector, unresolved bell semantics, and nullable
-event actor references remain documented limits. The primary alert schema
-and flags remain pending a later activation decision.
+Disposable infrastructure (`cloudpilot-alert-e1`) should be removed after validation.

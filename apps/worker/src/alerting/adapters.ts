@@ -16,6 +16,8 @@ export interface CollectedSignal {
   identityKey: string | null;
   available: boolean;
   reason: string | null;
+  containerId?: string;
+  healthGeneration?: number;
 }
 
 export interface CollectScope {
@@ -108,4 +110,21 @@ export function createCollectorRegistry(collectors: readonly SignalCollector[]):
 
 export function resolveCollector(registry: CollectorRegistry, category: AlertCategory): SignalCollector | null {
   return registry.get(category) ?? null;
+}
+export function alertScopeMatches(category: string, scope: string): boolean {
+  switch (category) {
+    case "WORKER_UNAVAILABLE":
+    case "POSTGRESQL_UNAVAILABLE":
+    case "REDIS_UNAVAILABLE":
+    case "MONITORING_DATA_STALE":
+      return scope === "PLATFORM";
+    case "CPU_HIGH":
+    case "MEMORY_HIGH":
+    case "DEPLOYMENT_UNHEALTHY":
+    case "CONTAINER_STOPPED":
+    case "RECOVERY_FAILED":
+      return scope === "WORKSPACE";
+    default:
+      return false;
+  }
 }

@@ -16,6 +16,8 @@ export function createAlertPool(connectionString: string): pg.Pool {
     max: 4,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
+    statement_timeout: 5_000,
+    idle_in_transaction_session_timeout: 5_000,
   });
 }
 

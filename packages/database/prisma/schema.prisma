@@ -1054,6 +1054,7 @@ model AlertEvaluationState {
   runtimeGeneration      Int?
   lastObservationKey     String?
   lastObservationAt      DateTime?
+  observationHistory     Json?
   breachStreak           Int       @default(0)
   recoveryStreak         Int       @default(0)
   consecutiveObservations Int      @default(0)

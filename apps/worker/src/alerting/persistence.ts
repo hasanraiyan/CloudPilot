@@ -13,9 +13,10 @@
  */
 
 import type {
-  AlertDecision, AlertMetricUnit, AlertScope, AlertSeverity, EvaluationState,
+  AlertDecision, AlertMetricUnit, AlertScope, AlertSeverity, EvaluationState, MetricObservation,
 } from "./domain/contracts.js";
 import { errorCode, UNIQUE_VIOLATION, type SqlClient } from "./db.js";
+import { alertScopeMatches } from "./adapters.js";
 
 export interface PersistInput {
   targetKey: string;
@@ -37,6 +38,9 @@ export interface PersistInput {
   nextState: EvaluationState;
   counted: number;
   intervalMs: number;
+  observationHistory?: { identity: string | null; observations: MetricObservation[] };
+  containerId?: string;
+  healthGeneration?: number;
 }
 
 export interface AppliedResult {
@@ -76,14 +80,14 @@ function leaseActive(value: unknown, nowMs: number): boolean {
 async function revalidateRule(tx: Tx, input: PersistInput): Promise<"ok" | "changed" | "disabled"> {
   const result = await tx.query(
     `SELECT "scope", "workspaceId", "projectId", "category", "unit", "enabled"
-       FROM "alert_rules" WHERE "id" = $1`,
+       FROM "alert_rules" WHERE "id" = $1 FOR SHARE`,
     [input.ruleId],
   );
   const row = result.rows[0];
   if (!row) return "changed";
   if (row["scope"] !== input.scope) return "changed";
   if ((row["workspaceId"] ?? null) !== input.workspaceId) return "changed";
-  if ((row["projectId"] ?? null) !== input.projectId) return "changed";
+  if (row["projectId"] != null && row["projectId"] !== input.projectId) return "changed";
   if (row["category"] !== input.category) return "changed";
   if (row["unit"] !== input.unit) return "changed";
   if (row["enabled"] === false) return "disabled";
@@ -95,15 +99,24 @@ interface LeaseSnapshot { lastObservationKey: string | null }
 async function revalidateLease(tx: Tx, input: PersistInput, nowMs: number): Promise<LeaseSnapshot | null> {
   const result = await tx.query(
     `SELECT "leaseOwnerId", "leaseToken", "fencingToken", "leaseExpiresAt", "lastObservationKey"
-       FROM "alert_evaluation_states" WHERE "targetKey" = $1`,
-    [input.targetKey],
+       FROM "alert_evaluation_states" WHERE "targetKey" = $1
+         AND "ruleId" = $2 AND "scope" = $3
+         AND "workspaceId" IS NOT DISTINCT FROM $4::uuid
+         AND "projectId" IS NOT DISTINCT FROM $5::uuid
+         AND "deploymentId" IS NOT DISTINCT FROM $6::uuid
+         AND "runtimeInstanceId" IS NOT DISTINCT FROM $7::uuid
+         AND "runtimeGeneration" IS NOT DISTINCT FROM $8::integer
+         AND "leaseExpiresAt" > clock_timestamp()
+       FOR UPDATE`,
+    [input.targetKey, input.ruleId, input.scope, input.workspaceId, input.projectId,
+      input.deploymentId, input.runtimeInstanceId, input.runtimeGeneration],
   );
   const row = result.rows[0];
   if (!row) return null;
   if (row["leaseOwnerId"] !== input.ownerId) return null;
   if (row["leaseToken"] !== input.leaseToken) return null;
   const current = BigInt(typeof row["fencingToken"] === "string" ? row["fencingToken"] : String(row["fencingToken"]));
-  if (current < BigInt(input.fencingToken)) return null;
+  if (current !== BigInt(input.fencingToken)) return null;
   // An expired lease must never commit, even if owner/token/fencing still match.
   if (!leaseActive(row["leaseExpiresAt"], nowMs)) return null;
   const key = row["lastObservationKey"];
@@ -119,7 +132,7 @@ async function revalidateLease(tx: Tx, input: PersistInput, nowMs: number): Prom
 async function revalidateOwnership(tx: Tx, input: PersistInput): Promise<"ok" | "superseded" | "missing"> {
   if (input.deploymentId !== null) {
     const d = await tx.query(
-      `SELECT "workspaceId", "projectId" FROM "deployments" WHERE "id" = $1`,
+      `SELECT "workspaceId", "projectId" FROM "deployments" WHERE "id" = $1 FOR UPDATE`,
       [input.deploymentId],
     );
     const row = d.rows[0];
@@ -129,9 +142,11 @@ async function revalidateOwnership(tx: Tx, input: PersistInput): Promise<"ok" | 
   }
   if (input.runtimeInstanceId !== null) {
     const r = await tx.query(
-      `SELECT "workspaceId", "projectId", "deploymentId", "runtimeAttempt"
-         FROM "deployment_runtime_instances" WHERE "id" = $1`,
-      [input.runtimeInstanceId],
+      `SELECT "id", "workspaceId", "projectId", "deploymentId", "runtimeAttempt", "containerId"
+         FROM "deployment_runtime_instances"
+        WHERE "workspaceId" = $1 AND "projectId" = $2 AND "deploymentId" = $3
+        ORDER BY "runtimeAttempt" DESC LIMIT 1 FOR UPDATE`,
+      [input.workspaceId, input.projectId, input.deploymentId],
     );
     const row = r.rows[0];
     if (!row) return "missing";
@@ -139,7 +154,17 @@ async function revalidateOwnership(tx: Tx, input: PersistInput): Promise<"ok" | 
     if ((row["projectId"] ?? null) !== input.projectId) return "superseded";
     if ((row["deploymentId"] ?? null) !== input.deploymentId) return "superseded";
     const attempt = Number(row["runtimeAttempt"]);
-    if (input.runtimeGeneration !== null && attempt > input.runtimeGeneration) return "superseded";
+    if (row["id"] !== input.runtimeInstanceId || attempt !== input.runtimeGeneration) return "superseded";
+    if (input.containerId && row["containerId"] !== input.containerId) return "superseded";
+    if (input.healthGeneration !== undefined) {
+      const current = await tx.query(
+        `SELECT "generation" FROM "deployment_health_states"
+          WHERE "workspaceId" = $1 AND "projectId" = $2 AND "deploymentId" = $3 AND "runtimeInstanceId" = $4
+          ORDER BY "generation" DESC LIMIT 1 FOR SHARE`,
+        [input.workspaceId, input.projectId, input.deploymentId, input.runtimeInstanceId],
+      );
+      if (current.rows[0]?.["generation"] !== input.healthGeneration) return "superseded";
+    }
   }
   return "ok";
 }
@@ -233,15 +258,17 @@ async function resolveIncident(tx: Tx, input: PersistInput): Promise<{ id: strin
   return id === null ? { id: null, resolved: false } : { id, resolved: true };
 }
 
-async function advanceStateAndRelease(tx: Tx, input: PersistInput): Promise<boolean> {
-  const lastMs = input.nextState.lastObservationMs;
+async function advanceStateAndRelease(tx: Tx, input: PersistInput, preserveProgress = false): Promise<boolean> {
+  const lastMs = preserveProgress ? null : input.nextState.lastObservationMs;
   const result = await tx.query(
     `UPDATE "alert_evaluation_states"
-        SET "breachStreak" = $2,
-            "recoveryStreak" = $3,
-            "consecutiveObservations" = $4,
-            "lastObservationKey" = $5,
-            "lastObservationAt" = $6,
+        SET "breachStreak" = CASE WHEN $12 THEN "breachStreak" ELSE $2 END,
+            "recoveryStreak" = CASE WHEN $12 THEN "recoveryStreak" ELSE $3 END,
+            "consecutiveObservations" = CASE WHEN $12 THEN "consecutiveObservations" ELSE $4 END,
+            "lastObservationKey" = CASE WHEN $6::timestamptz > "lastObservationAt" OR "lastObservationAt" IS NULL
+                                        THEN $5 ELSE "lastObservationKey" END,
+            "lastObservationAt" = GREATEST("lastObservationAt", $6::timestamptz),
+            "observationHistory" = COALESCE($11::jsonb, "observationHistory"),
             "lastEvaluatedAt" = now(),
             "nextEvaluateAt" = now() + ($7::int * interval '1 millisecond'),
             "failureCount" = 0,
@@ -254,6 +281,7 @@ async function advanceStateAndRelease(tx: Tx, input: PersistInput): Promise<bool
         AND "leaseOwnerId" = $8
         AND "leaseToken" = $9
         AND "fencingToken" = $10::bigint
+        AND "leaseExpiresAt" > clock_timestamp()
       RETURNING "id"`,
     [
       input.targetKey,
@@ -266,6 +294,8 @@ async function advanceStateAndRelease(tx: Tx, input: PersistInput): Promise<bool
       input.ownerId,
       input.leaseToken,
       input.fencingToken,
+      !preserveProgress && input.observationHistory ? JSON.stringify(input.observationHistory) : null,
+      preserveProgress,
     ],
   );
   return (result.rowCount ?? 0) > 0;
@@ -276,6 +306,11 @@ async function advanceStateAndRelease(tx: Tx, input: PersistInput): Promise<bool
  * throws StaleLeaseError / RuleChangedError to force a rollback.
  */
 export async function persistDecision(tx: Tx, input: PersistInput, nowMs = Date.now()): Promise<PersistResult> {
+  if (!alertScopeMatches(input.category, input.scope) || (input.scope === "WORKSPACE"
+    ? !input.workspaceId || !input.projectId || !input.deploymentId || !input.runtimeInstanceId || input.runtimeGeneration === null
+    : !!(input.workspaceId || input.projectId || input.deploymentId || input.runtimeInstanceId || input.runtimeGeneration !== null))) {
+    throw new RuleChangedError();
+  }
   const ruleStatus = await revalidateRule(tx, input);
   if (ruleStatus === "changed") throw new RuleChangedError();
   if (ruleStatus === "disabled") return { status: "noop" };
@@ -295,9 +330,17 @@ export async function persistDecision(tx: Tx, input: PersistInput, nowMs = Date.
   let created = false;
   let resolved = false;
 
-  const kind = input.decision.kind;
+  const observed = input.nextState.lastObservationMs;
+  const previous = lease.lastObservationKey === null ? -Infinity : Number(lease.lastObservationKey);
+  const fresh = observed !== null && Number.isFinite(observed) && observed <= nowMs && observed > previous;
+  if (observed !== null && !fresh) {
+    if (!await advanceStateAndRelease(tx, input, true)) throw new StaleLeaseError();
+    return { status: "noop" };
+  }
+  const decision: AlertDecision = fresh ? input.decision : { kind: "NO_CHANGE" };
+  const kind = decision.kind;
   if (kind === "OPEN") {
-    const upsert = await upsertIncident(tx, input, input.decision.value);
+    const upsert = await upsertIncident(tx, input, decision.value);
     incidentId = upsert.id;
     created = upsert.created;
     if (created) await insertOpenEvent(tx, upsert.id);
@@ -307,7 +350,7 @@ export async function persistDecision(tx: Tx, input: PersistInput, nowMs = Date.
       // Durable dedup: identical observation already counted — do not inflate.
       incidentId = await findIncidentId(tx, input.fingerprint ?? "");
     } else {
-      const upsert = await upsertIncident(tx, input, input.decision.value);
+      const upsert = await upsertIncident(tx, input, decision.value);
       incidentId = upsert.id;
       created = upsert.created;
       if (created) await insertOpenEvent(tx, upsert.id);

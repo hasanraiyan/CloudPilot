@@ -75,7 +75,9 @@ function prepare(observations: readonly MetricObservation[], windowMs: number, n
 
 function isRecovery(value: number, rule: AlertRule, comparison: AlertComparison, threshold: number): boolean {
   if (rule.recoveryThreshold !== undefined) {
-    return compare(value, rule.recoveryThreshold, INVERSE[comparison]);
+    const recovery = rule.unit === "ratio" && rule.thresholdUnit === "percentage"
+      ? rule.recoveryThreshold / 100 : rule.recoveryThreshold;
+    return compare(value, recovery, INVERSE[comparison]);
   }
   return !compare(value, threshold, comparison);
 }
@@ -133,7 +135,7 @@ export function evaluate(input: EvaluationInput): EvaluationOutcome {
         breachStreak += 1;
         recoveryStreak = 0;
       } else {
-        recoveryStreak += 1;
+        recoveryStreak = isRecovery(row.value, rule, comparison, threshold) ? recoveryStreak + 1 : 0;
         breachStreak = 0;
       }
     }

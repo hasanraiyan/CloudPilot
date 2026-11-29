@@ -12,6 +12,7 @@ export interface EvalRow {
   runtimeGeneration: number | null;
   lastObservationKey: string | null;
   lastObservationAt: string | null;
+  observationHistory?: unknown;
   breachStreak: number;
   recoveryStreak: number;
   consecutiveObservations: number;
@@ -144,8 +145,9 @@ export class FakeDb implements SqlClient {
     }
     // Ownership: runtime instance
     if (text.includes('FROM "deployment_runtime_instances"')) {
-      const row = this.runtimes.get(String(p[0]));
-      return row ? ok([{ workspaceId: row.workspaceId, projectId: row.projectId, deploymentId: row.deploymentId, runtimeAttempt: row.runtimeAttempt }]) : ok([]);
+      const row = [...this.runtimes.values()].filter((r) => r.workspaceId === p[0] && r.projectId === p[1] && r.deploymentId === p[2])
+        .sort((a, b) => b.runtimeAttempt - a.runtimeAttempt)[0];
+      return row ? ok([{ ...row }]) : ok([]);
     }
 
     // Lease revalidation
@@ -158,7 +160,7 @@ export class FakeDb implements SqlClient {
     }
 
     // Due target discovery
-    if (text.includes('SELECT "targetKey"') && text.includes("nextEvaluateAt")) {
+    if (text.includes('SELECT s."targetKey"') && text.includes("nextEvaluateAt")) {
       const limit = Number(p[0]);
       const due = [...this.evalRows.values()]
         .filter((r) => r.nextEvaluateAt <= t && (r.leaseExpiresAt === null || r.leaseExpiresAt <= t))
@@ -175,12 +177,13 @@ export class FakeDb implements SqlClient {
     if (text.includes('RETURNING "leaseToken", "fencingToken"')) {
       const row = this.evalRows.get(String(p[0]));
       if (!row) return ok([]);
-      if (row.leaseExpiresAt !== null && row.leaseExpiresAt > t) return ok([]);
+      if (row.nextEvaluateAt > t || (row.leaseExpiresAt !== null && row.leaseExpiresAt > t)) return ok([]);
       row.leaseOwnerId = String(p[1]);
       row.leaseToken = randomUUID();
       row.leaseExpiresAt = t + Number(p[2]);
       row.fencingToken += 1n;
-      return ok([{ leaseToken: row.leaseToken, fencingToken: row.fencingToken.toString() }]);
+      return ok([{ leaseToken: row.leaseToken, fencingToken: row.fencingToken.toString(),
+        observationHistory: row.observationHistory, lastObservationAt: row.lastObservationAt ? new Date(row.lastObservationAt) : null }]);
     }
 
     // Renew lease
@@ -221,15 +224,20 @@ export class FakeDb implements SqlClient {
     }
 
     // Advance state + release (fencing guarded)
-    if (text.includes('"breachStreak" = $2')) {
+    if (text.includes('"breachStreak" = CASE')) {
       const row = this.evalRows.get(String(p[0]));
       if (!row || row.leaseOwnerId !== String(p[7]) || row.leaseToken !== String(p[8]) ||
           row.fencingToken !== BigInt(String(p[9]))) return ok([]);
-      row.breachStreak = Number(p[1]);
-      row.recoveryStreak = Number(p[2]);
-      row.consecutiveObservations = Number(p[3]);
-      row.lastObservationKey = p[4] === null ? null : String(p[4]);
-      row.lastObservationAt = p[5] === null ? null : String(p[5]);
+      if (!p[11]) {
+        row.breachStreak = Number(p[1]);
+        row.recoveryStreak = Number(p[2]);
+        row.consecutiveObservations = Number(p[3]);
+      }
+      if (p[5] !== null && (!row.lastObservationAt || Date.parse(String(p[5])) > Date.parse(row.lastObservationAt))) {
+        row.lastObservationKey = String(p[4]);
+        row.lastObservationAt = String(p[5]);
+      }
+      if (p[10] != null) row.observationHistory = JSON.parse(String(p[10]));
       row.lastEvaluatedAt = iso(t);
       row.nextEvaluateAt = t + Number(p[6]);
       row.failureCount = 0;

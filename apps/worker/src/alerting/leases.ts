@@ -10,10 +10,13 @@
 
 import type { AlertScope } from "./domain/contracts.js";
 import type { SqlClient, SqlRow } from "./db.js";
+import type { MetricObservation } from "./domain/contracts.js";
 
 export interface ClaimedLease {
   leaseToken: string;
   fencingToken: string;
+  history?: { identity: string | null; observations: MetricObservation[] };
+  lastObservationMs?: number;
 }
 
 /** A due evaluation target with the identity needed to build its signal. */
@@ -42,12 +45,22 @@ function asNumber(value: unknown): number | null {
 /** Discover up to `limit` due, unleased targets, oldest due first. */
 export async function findDueTargets(sql: SqlClient, limit: number): Promise<DueTarget[]> {
   const result = await sql.query(
-    `SELECT "targetKey", "ruleId", "scope", "workspaceId", "projectId",
-            "deploymentId", "runtimeInstanceId", "runtimeGeneration"
-       FROM "alert_evaluation_states"
-      WHERE "nextEvaluateAt" <= now()
-        AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= now())
-      ORDER BY "nextEvaluateAt"
+    `SELECT s."targetKey", s."ruleId", s."scope", s."workspaceId", s."projectId", s."deploymentId",
+            s."runtimeInstanceId", s."runtimeGeneration"
+       FROM "alert_evaluation_states" s JOIN "alert_rules" r ON r.id = s."ruleId"
+      WHERE s."nextEvaluateAt" <= now()
+        AND (s."leaseExpiresAt" IS NULL OR s."leaseExpiresAt" <= now())
+        AND r.enabled AND r.scope = s.scope AND r."workspaceId" IS NOT DISTINCT FROM s."workspaceId"
+        AND (r."projectId" IS NULL OR r."projectId" = s."projectId")
+        AND (
+          (s.scope = 'PLATFORM' AND r.category IN ('WORKER_UNAVAILABLE', 'POSTGRESQL_UNAVAILABLE',
+            'REDIS_UNAVAILABLE', 'MONITORING_DATA_STALE') AND s."projectId" IS NULL
+            AND s."deploymentId" IS NULL AND s."runtimeInstanceId" IS NULL AND s."runtimeGeneration" IS NULL)
+          OR (s.scope = 'WORKSPACE' AND r.category IN ('CPU_HIGH', 'MEMORY_HIGH', 'DEPLOYMENT_UNHEALTHY',
+            'CONTAINER_STOPPED', 'RECOVERY_FAILED') AND s."projectId" IS NOT NULL
+            AND s."deploymentId" IS NOT NULL AND s."runtimeInstanceId" IS NOT NULL AND s."runtimeGeneration" IS NOT NULL)
+        )
+      ORDER BY s."nextEvaluateAt", s."targetKey"
       LIMIT $1`,
     [limit],
   );
@@ -90,8 +103,9 @@ export async function claimLease(
             "fencingToken" = "fencingToken" + 1,
             "updatedAt" = now()
       WHERE "targetKey" = $1
+        AND "nextEvaluateAt" <= now()
         AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= now())
-      RETURNING "leaseToken", "fencingToken"`,
+      RETURNING "leaseToken", "fencingToken", "observationHistory", "lastObservationAt"`,
     [targetKey, ownerId, leaseMs],
   );
   const row = firstRow(result);
@@ -99,7 +113,13 @@ export async function claimLease(
   const leaseToken = row["leaseToken"];
   const fencingToken = row["fencingToken"];
   if (typeof leaseToken !== "string") return null;
-  return { leaseToken, fencingToken: String(fencingToken) };
+  const history = row["observationHistory"] as ClaimedLease["history"];
+  const last = row["lastObservationAt"];
+  return {
+    leaseToken, fencingToken: String(fencingToken),
+    ...(history ? { history } : {}),
+    ...(last instanceof Date ? { lastObservationMs: last.getTime() } : {}),
+  };
 }
 
 /** Extend a held lease; returns false when the owner/token no longer matches. */

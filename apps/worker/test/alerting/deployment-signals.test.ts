@@ -34,7 +34,7 @@ test("MemorySignalCollector returns ratio for a fresh trusted observation", asyn
   const c = new MemorySignalCollector(source([obs()]), resolver, () => 1_000);
   const out = await c.collect({ runtimeInstanceId: "r", windowMs: 60_000, nowMs: 1_000, scope });
   assert.equal(out.available, true);
-  assert.equal(out.identityKey, "r");
+  assert.equal(out.identityKey, "r/1/c///");
   assert.equal(out.observations[0]!.value, 0.5);
 });
 
