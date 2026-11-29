@@ -6,6 +6,7 @@ import { isRangeRequest, type MetricUnit, type MetricSeries, type SeriesPoint, t
 import type { MonitoringAuthorizationService } from "./authorization.js";
 import type { CollectorObservationClient, DockerObservation, HistoricalDockerObservation } from "./collector-observations.js";
 import type { RuntimeMetricIdentityResolver, RuntimeRow } from "./runtime-identity.js";
+import { containerNamesEqual } from "./container-name.js";
 import type {
   AuthorizationDenialCode,
   AuthorizedMonitoringScope,
@@ -57,7 +58,7 @@ function matchesRuntime(observation: DockerObservation, runtime: RuntimeRow): bo
   return observation.workspaceId === runtime.workspaceId && observation.projectId === runtime.projectId &&
     observation.deploymentId === runtime.deploymentId && observation.runtimeInstanceId === runtime.id &&
     observation.attempt === runtime.runtimeAttempt && observation.containerId === runtime.containerId &&
-    observation.containerName === runtime.containerName;
+    containerNamesEqual(observation.containerName, runtime.containerName);
 }
 
 function sameAssignment(before: DockerObservation, after: DockerObservation): boolean {
@@ -161,7 +162,7 @@ export class DeploymentMetricsService {
     const before = initial.runtime;
     const after = current.runtime;
     if (before.id !== after.id || before.runtimeAttempt !== after.runtimeAttempt ||
-        before.containerId !== after.containerId || before.containerName !== after.containerName ||
+        before.containerId !== after.containerId || !containerNamesEqual(before.containerName, after.containerName) ||
         rows.some((row) => !matchesRuntime(row, before) || !matchesRuntime(row, after) ||
           row.collectedAtMs < startMs || row.collectedAtMs > endMs)) return unavailable;
 

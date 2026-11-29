@@ -9,6 +9,7 @@ import {
   type RuntimeSlotBinding,
   type VerifiedRuntimeMetricIdentity,
 } from "./identity-contracts.js";
+import { containerNamesEqual } from "./container-name.js";
 
 /** Read-only view of the collector slot inventory. */
 export interface SlotBindingSource {
@@ -110,7 +111,7 @@ export class RuntimeMetricIdentityResolver {
         binding.projectId === scope.projectId &&
         binding.deploymentId === scope.deploymentId &&
         binding.containerId === runtime.containerId &&
-        binding.containerName === runtime.containerName &&
+        containerNamesEqual(binding.containerName, runtime.containerName) &&
         binding.attempt === runtime.runtimeAttempt,
     );
     // No trustworthy slot binding: fail closed rather than guess a slot.

@@ -35,4 +35,6 @@ export {
   type IdentityFailureCode,
   type IdentityResolution,
   type MetricAvailability,
-} from "./identity-contracts.js";export { CollectorObservationClient } from "./collector-observations.js";
+} from "./identity-contracts.js";
+export { CollectorObservationClient } from "./collector-observations.js";
+export { canonicalContainerName, containerNamesEqual } from "./container-name.js";
