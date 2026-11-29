@@ -153,8 +153,8 @@ async function insertOpenEvent(tx: Tx, incidentId: string): Promise<void> {
 
 async function insertResolveEvent(tx: Tx, incidentId: string): Promise<void> {
   await tx.query(
-    `INSERT INTO "alert_events" ("incidentId", "type", "metadata")
-     VALUES ($1, 'RESOLVED', $2::jsonb)`,
+    `INSERT INTO "alert_events" ("incidentId", "type", "metadata", "createdAt")
+     SELECT "id", 'RESOLVED', $2::jsonb, "resolvedAt" FROM "alert_incidents" WHERE "id" = $1`,
     [incidentId, JSON.stringify({ reason: "recovered" })],
   );
 }
@@ -220,7 +220,11 @@ async function resolveIncident(tx: Tx, input: PersistInput): Promise<{ id: strin
   if (fp === null) return { id: null, resolved: false };
   const result = await tx.query(
     `UPDATE "alert_incidents"
-        SET "state" = 'RESOLVED', "resolvedAt" = now(), "resolutionReason" = $2, "updatedAt" = now()
+        SET "state" = 'RESOLVED',
+            "resolvedAt" = GREATEST((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3),
+                                  "firstObservedAt", "acknowledgedAt"),
+            "resolutionReason" = $2,
+            "updatedAt" = (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3)
       WHERE "fingerprint" = $1 AND "state" IN ('ACTIVE', 'ACKNOWLEDGED')
       RETURNING "id"`,
     [fp, "recovered"],
