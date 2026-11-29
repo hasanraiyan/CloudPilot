@@ -4,6 +4,7 @@ import {
   containerMetricTypes, postgresMetricTypes, redisMetricTypes, validateInventory,
   createDockerCollector, readPostgres, readRedis,
 } from "./collectors.mjs";
+import { createDockerObservationSource } from "./observations.mjs";
 import { collectPeriodically, infrastructureRegistry } from "./sampler.mjs";
 
 function port(value) {
@@ -24,10 +25,18 @@ function credentials(value, type) {
   return { user, password: value.password, port: port(value.port), database: value.database };
 }
 
+function readToken(path) {
+  const token = readFileSync(path, "utf8").trim();
+  if (!/^[a-zA-Z0-9_-]{43,128}$/.test(token)) throw Error("Invalid bearer credential");
+  return token;
+}
+
 async function run() {
   const config = JSON.parse(readFileSync(process.env.CLOUDPILOT_INFRA_CONFIG, "utf8"));
-  const token = readFileSync(process.env.CLOUDPILOT_INFRA_TOKEN_FILE, "utf8").trim();
-  if (!/^[a-zA-Z0-9_-]{43,128}$/.test(token)) throw Error("Invalid bearer credential");
+  const token = readToken(process.env.CLOUDPILOT_INFRA_TOKEN_FILE);
+  const observationTokenFile = process.env.CLOUDPILOT_INFRA_OBSERVATION_TOKEN_FILE;
+  const observationToken = observationTokenFile ? readToken(observationTokenFile) : undefined;
+  if (observationToken === token) throw Error("Docker observations require a separate bearer credential");
   const inventory = validateInventory(config.containers);
   if (!inventory.length) throw Error("Empty Docker inventory");
   const postgres = credentials(config.postgres, "postgres");
@@ -38,7 +47,14 @@ async function run() {
     { backend: "redis", prefix: "cloudpilot_redis", types: redisMetricTypes, read: () => readRedis(redis), port: 9472 },
   ].map((source) => {
     const registry = infrastructureRegistry();
-    return { ...source, sampler: collectPeriodically({ ...source, registry }), server: createMetricsServer(registry, token) };
+    const observations = source.slotted && observationToken
+      ? { token: observationToken, read: createDockerObservationSource(inventory) }
+      : undefined;
+    return {
+      ...source,
+      sampler: collectPeriodically({ ...source, registry }),
+      server: createMetricsServer(registry, token, observations),
+    };
   });
 
   let stopping;

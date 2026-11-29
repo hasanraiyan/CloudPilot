@@ -49,7 +49,7 @@ export function validateInventory(rows) {
     slots.add(slot);
     ids.add(containerId);
     return {
-      slot: String(slot), containerId, imageId,
+      slot: String(slot), containerId, imageId, workspaceId, projectId, deploymentId, runtimeInstanceId, attempt,
       name: `/cloudpilot-${projectId}-${deploymentId}-${attempt}`,
       labels: buildOwnershipLabels({ workspaceId, projectId, deploymentId, runtimeInstanceId, attempt }),
     };
@@ -57,7 +57,7 @@ export function validateInventory(rows) {
 }
 
 // Only fixed GETs to the existing local engine. No caller supplies a path or method.
-function dockerRead(containerId, stats, signal) {
+export function dockerRead(containerId, stats, signal) {
   if (!/^[a-f0-9]{64}$/.test(containerId)) throw Error("Invalid Docker identity");
   const socketPath = process.platform === "win32" ? "//./pipe/dockerDesktopLinuxEngine" : "/var/run/docker.sock";
   const path = `/v1.51/containers/${containerId}/${stats ? "stats?stream=false&one-shot=true" : "json"}`;
@@ -89,16 +89,20 @@ function sumNetwork(networks, field) {
     ? number(values.reduce((total, value) => total + value, 0)) : undefined;
 }
 
+export function matchesDockerIdentity(info, target) {
+  return info?.Id === target.containerId && info.Image === target.imageId && info.Name === target.name &&
+    Object.entries(target.labels).every(([key, value]) => info.Config?.Labels?.[key] === value);
+}
+
 export function createDockerCollector(inventory, { read = dockerRead, deadlineMs = 4_000 } = {}) {
   let previous = new Map();
   return async () => {
     const signal = AbortSignal.timeout(deadlineMs);
     const next = new Map();
     async function collect(target) {
-      const { slot, containerId, imageId, labels, name } = target;
+      const { slot, containerId } = target;
       const info = await read(containerId, false, signal);
-      if (!info || info.Id !== containerId || info.Image !== imageId || info.Name !== name ||
-          !Object.entries(labels).every(([key, value]) => info.Config?.Labels?.[key] === value)) {
+      if (!matchesDockerIdentity(info, target)) {
         return { slot, values: { present: 0, running: 0 } };
       }
       if (typeof info.State?.Running !== "boolean") throw Error("Invalid Docker state");

@@ -38,17 +38,33 @@ export function observe(operation: () => void) {
   try { operation(); } catch { /* Metrics are best effort. */ }
 }
 
-export function createMetricsServer(registry: Registry, token: string): Server {
+export function createMetricsServer(
+  registry: Registry,
+  token: string,
+  observations?: { token: string; read: () => Promise<unknown> },
+): Server {
   const expected = Buffer.from(`Bearer ${token}`);
+  const expectedObservation = observations && Buffer.from(`Bearer ${observations.token}`);
   let collecting = false;
   const server = createServer({ requestTimeout: 5_000, headersTimeout: 3_000, maxHeaderSize: 4096 },
     async (request, response) => {
       response.setHeader("Cache-Control", "no-store");
-      if (request.url !== "/metrics") { response.writeHead(404).end(); return; }
+      const isObservation = request.url === "/internal/docker-observations" && observations !== undefined;
+      if (request.url !== "/metrics" && !isObservation) { response.writeHead(404).end(); return; }
       if (request.method !== "GET") { response.writeHead(405, { Allow: "GET" }).end(); return; }
       const provided = Buffer.from(request.headers.authorization ?? "");
-      if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+      const credential = isObservation && expectedObservation ? expectedObservation : expected;
+      if (provided.length !== credential.length || !timingSafeEqual(provided, credential)) {
         response.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
+        return;
+      }
+      if (isObservation) {
+        try {
+          const output = await observations.read();
+          response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(output));
+        } catch {
+          response.writeHead(503).end();
+        }
         return;
       }
       if (collecting) { response.writeHead(503).end(); return; }
