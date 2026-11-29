@@ -395,6 +395,12 @@ Repository: <https://github.com/raziquehasan/CloudPilot>
 - GitHub: <https://github.com/raziquehasan>
 - Repository: <https://github.com/raziquehasan/CloudPilot>
 
+### Contributors
+
+**Raiyan Hasan**
+
+- Built the **AI Chatbot Assistant** (bottom-right floating FAB, dockable right-side sidebar, and `/dashboard/ai-assistant` view) powered by **Persona AI** (<https://persona.hasanraiyan.me>).
+
 ## License
 
 CloudPilot is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
