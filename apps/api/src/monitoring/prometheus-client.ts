@@ -17,39 +17,40 @@ class ResponseTooLarge extends Error {}
 function parseValue(raw: unknown): number | null {
   if (typeof raw !== "string") return null;
   if (raw === "NaN" || raw === "Infinity" || raw === "-Infinity") return null;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+    throw new ResponseTooLarge("invalid numeric sample");
+  }
   const value = Number(raw);
   return Number.isFinite(value) ? value : null;
 }
 
-function parseSeries(result: unknown[], pointCap: number): MetricSeries[] {
+function parseSeries(result: unknown[], pointCap: number, range: boolean): MetricSeries[] {
   const series: MetricSeries[] = [];
   let total = 0;
   for (const item of result) {
     if (typeof item !== "object" || item === null) throw new ResponseTooLarge("invalid series");
     const record = item as { metric?: unknown; value?: unknown; values?: unknown };
-    const labels: Record<string, string> = {};
-    if (typeof record.metric === "object" && record.metric !== null) {
-      for (const [key, value] of Object.entries(record.metric as Record<string, unknown>)) {
-        if (typeof value === "string" && key !== "__name__") labels[key] = value;
-      }
+    if (!record.metric || typeof record.metric !== "object" || Array.isArray(record.metric)) {
+      throw new ResponseTooLarge("invalid labels");
     }
+    const labels: Record<string, string> = Object.create(null);
+    for (const [key, value] of Object.entries(record.metric)) {
+      if (typeof value !== "string") throw new ResponseTooLarge("invalid label");
+      if (key !== "__name__") labels[key] = value;
+    }
+    const entries = range ? record.values : [record.value];
+    if (!Array.isArray(entries) || entries.length === 0) throw new ResponseTooLarge("invalid series points");
     const points: SeriesPoint[] = [];
-    if (Array.isArray(record.values)) {
-      for (const entry of record.values) {
-        if (!Array.isArray(entry) || entry.length < 2) throw new ResponseTooLarge("invalid sample");
-        const ts = Number(entry[0]);
-        if (!Number.isFinite(ts)) throw new ResponseTooLarge("invalid timestamp");
-        points.push({ timestampMs: ts * 1000, value: parseValue(entry[1]) });
-        total += 1;
-        if (total > pointCap) throw new ResponseTooLarge("too many points");
-      }
-    } else if (Array.isArray(record.value) && record.value.length >= 2) {
-      const ts = Number(record.value[0]);
-      if (!Number.isFinite(ts)) throw new ResponseTooLarge("invalid timestamp");
-      points.push({ timestampMs: ts * 1000, value: parseValue(record.value[1]) });
+    let previous = Number.NEGATIVE_INFINITY;
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "number" ||
+          typeof entry[1] !== "string") throw new ResponseTooLarge("invalid sample");
+      const timestampMs = entry[0] * 1000;
+      if (!Number.isFinite(timestampMs) || timestampMs <= previous) throw new ResponseTooLarge("invalid timestamp");
+      previous = timestampMs;
+      points.push({ timestampMs, value: parseValue(entry[1]) });
       total += 1;
-    } else {
-      throw new ResponseTooLarge("invalid sample");
+      if (total > pointCap) throw new ResponseTooLarge("too many points");
     }
     series.push({ labels, points });
   }
@@ -101,7 +102,7 @@ export class PrometheusClient {
     return url.toString();
   }
 
-  private async run(url: string, externalSignal: AbortSignal | undefined): Promise<{ status: QueryStatus; series: MetricSeries[]; message?: string }> {
+  private async run(url: string, externalSignal: AbortSignal | undefined, range: boolean): Promise<{ status: QueryStatus; series: MetricSeries[]; message?: string }> {
     const timeout = AbortSignal.timeout(this.config.queryTimeoutMs);
     const signal = externalSignal ? AbortSignal.any([externalSignal, timeout]) : timeout;
     let response: Response;
@@ -112,13 +113,17 @@ export class PrometheusClient {
       if (signal.aborted) return { status: "timeout", series: [] };
       return { status: "unavailable", series: [], message: "Prometheus unreachable" };
     }
-    if (!response.ok) return { status: "unavailable", series: [], message: `Prometheus HTTP ${response.status}` };
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      return { status: "unavailable", series: [], message: `Prometheus HTTP ${response.status}` };
+    }
     let text: string;
     try {
       text = await this.readCapped(response);
     } catch (error) {
       if (error instanceof ResponseTooLarge) return { status: "invalid_upstream", series: [], message: "Response too large or malformed" };
       if (externalSignal?.aborted) throw externalSignal.reason;
+      if (timeout.aborted) return { status: "timeout", series: [] };
       return { status: "invalid_upstream", series: [], message: "Invalid upstream response" };
     }
     let payload: unknown;
@@ -128,15 +133,15 @@ export class PrometheusClient {
       return { status: "invalid_upstream", series: [], message: "Invalid upstream JSON" };
     }
     const record = payload as { status?: unknown; data?: { resultType?: unknown; result?: unknown } };
-    if (record.status !== "success" || !record.data || !Array.isArray(record.data.result)) {
+    if (!record || record.status !== "success" || !record.data || !Array.isArray(record.data.result)) {
       return { status: "invalid_upstream", series: [], message: "Unexpected upstream payload" };
     }
-    if (record.data.resultType !== "vector" && record.data.resultType !== "matrix") {
+    if (record.data.resultType !== (range ? "matrix" : "vector")) {
       return { status: "invalid_upstream", series: [], message: "Unsupported result type" };
     }
     let series: MetricSeries[];
     try {
-      series = parseSeries(record.data.result, this.config.maxPoints);
+      series = parseSeries(record.data.result, this.config.maxPoints, range);
     } catch (error) {
       if (error instanceof ResponseTooLarge) return { status: "invalid_upstream", series: [], message: "Series or points exceed limits" };
       throw error;
@@ -147,7 +152,7 @@ export class PrometheusClient {
 
   private async readCapped(response: Response): Promise<string> {
     const reader = response.body?.getReader();
-    if (!reader) return (await response.text()).slice(0, this.config.maxResponseBytes);
+    if (!reader) throw new ResponseTooLarge("missing body");
     const decoder = new TextDecoder();
     let size = 0;
     let output = "";
@@ -166,12 +171,12 @@ export class PrometheusClient {
   }
 
   private async executeInstant(normalized: NormalizedQuery, signal: AbortSignal | undefined, base: Pick<QueryResult, "id" | "scope" | "unit">): Promise<QueryResult> {
-    const outcome = await this.run(this.buildUrl(normalized, false), signal);
+    const outcome = await this.run(this.buildUrl(normalized, false), signal, false);
     return { ...base, status: outcome.status, series: outcome.series, ...(outcome.message ? { message: outcome.message } : {}) };
   }
 
   private async executeRange(normalized: NormalizedQuery, signal: AbortSignal | undefined, base: Pick<QueryResult, "id" | "scope" | "unit">): Promise<QueryResult> {
-    const outcome = await this.run(this.buildUrl(normalized, true), signal);
+    const outcome = await this.run(this.buildUrl(normalized, true), signal, true);
     return { ...base, status: outcome.status, series: outcome.series, ...(outcome.message ? { message: outcome.message } : {}) };
   }
 }

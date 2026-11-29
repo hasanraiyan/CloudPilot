@@ -12,7 +12,7 @@ import { isRangeRequest, type QueryRequest } from "./contracts.js";
 
 const MAX_SKEW_MS = 5 * 60 * 1000;
 const ROUTE_PATTERN = /^[A-Za-z0-9/_.:\-]{1,160}$/;
-const LABEL_PATTERN = /^[a-z0-9_:.]{1,48}$/;
+const LABEL_PATTERN = /^[A-Za-z0-9_:.\-]{1,48}$/;
 const DEFAULT_RATE_WINDOW_SECONDS = 300;
 
 export type ValidationCode =
