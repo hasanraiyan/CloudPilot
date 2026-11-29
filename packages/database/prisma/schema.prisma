@@ -974,6 +974,7 @@ model AlertRule {
   updatedAt            DateTime        @default(now()) @updatedAt
   workspace            Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   incidents            AlertIncident[]
+  evaluationStates     AlertEvaluationState[]
 
   @@unique([id, workspaceId], map: "ar_id_ws_key")
   @@index([scope, enabled], map: "ar_scope_enabled_idx")
@@ -1036,4 +1037,40 @@ model AlertEvent {
 
   @@index([incidentId, createdAt], map: "ae_incident_time_idx")
   @@map("alert_events")
+}
+
+/// Durable, per-target scheduler state (Phase 5.9.7.B). One row per
+/// deterministic evaluation target. Scheduling and lease decisions use
+/// PostgreSQL time. `fencingToken` is a monotonic stale-writer guard.
+model AlertEvaluationState {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ruleId                 String    @db.Uuid
+  targetKey              String
+  scope                  AlertScope
+  workspaceId            String?   @db.Uuid
+  projectId              String?   @db.Uuid
+  deploymentId           String?   @db.Uuid
+  runtimeInstanceId      String?   @db.Uuid
+  runtimeGeneration      Int?
+  lastObservationKey     String?
+  lastObservationAt      DateTime?
+  breachStreak           Int       @default(0)
+  recoveryStreak         Int       @default(0)
+  consecutiveObservations Int      @default(0)
+  lastEvaluatedAt        DateTime?
+  nextEvaluateAt         DateTime
+  leaseOwnerId           String?   @db.Uuid
+  leaseToken             String?   @unique(map: "aes_lease_token_key") @db.Uuid
+  leaseExpiresAt         DateTime?
+  fencingToken           BigInt    @default(0)
+  failureCount           Int       @default(0)
+  lastErrorAt            DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @default(now()) @updatedAt
+  rule                   AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([targetKey], map: "aes_target_key_key")
+  @@index([nextEvaluateAt], map: "aes_due_idx")
+  @@index([ruleId], map: "aes_rule_idx")
+  @@map("alert_evaluation_states")
 }

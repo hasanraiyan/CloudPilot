@@ -181,13 +181,26 @@ async function main() {
     assert.equal(ackAfter.state, "ACKNOWLEDGED"); assert.equal(ackAfter.acknowledgedBy, null); assert.ok(ackAfter.acknowledgedAt);
     ok("actor deletion preserves ACK state + timestamp (acknowledgedBy SET NULL)");
 
-    // event immutability (DB does not enforce; app-level only)
+    // event immutability (DB-enforced append-only since 5.9.7.B scheduler-state migration)
     const evId = randomUUID();
     await c.query(`INSERT INTO alert_events (id,"incidentId",type) VALUES ($1,$2,'OPENED')`, [evId, ctrl]);
-    await c.query(`UPDATE alert_events SET type='UPDATED' WHERE id=$1`, [evId]);
+    await expectCode("event type mutation rejected", "23514", () => c.query(`UPDATE alert_events SET type='UPDATED' WHERE id=$1`, [evId]));
+    await expectCode("event delete rejected", "23514", () => c.query(`DELETE FROM alert_events WHERE id=$1`, [evId]));
     const ev = (await c.query(`SELECT type FROM alert_events WHERE id=$1`, [evId])).rows[0];
-    assert.equal(ev.type, "UPDATED");
-    ok("alert_events mutable at DB level (immutability is application-only)");
+    assert.equal(ev.type, "OPENED");
+    ok("alert_events are append-only at the DB level (type/delete rejected 23514)");
+
+    // scheduler-state table + rule identity guard (5.9.7.B migration)
+    const ruleD = await insertRule(c, { scope: "PLATFORM" });
+    const tkey = `t-${randomUUID()}`;
+    await c.query(`INSERT INTO alert_evaluation_states (id,"ruleId","targetKey",scope,"nextEvaluateAt") VALUES ($1,$2,$3,'PLATFORM',now())`, [randomUUID(), ruleD, tkey]);
+    const es = (await c.query(`SELECT "fencingToken","failureCount","breachStreak","recoveryStreak" FROM alert_evaluation_states WHERE "targetKey"=$1`, [tkey])).rows[0];
+    assert.equal(String(es.fencingToken), "0"); assert.equal(es.failureCount, 0); assert.equal(es.breachStreak, 0); assert.equal(es.recoveryStreak, 0);
+    ok("eval state defaults (fencing 0, counters 0)");
+    await expectCode("platform eval state with workspace rejected", "23514", () => c.query(`INSERT INTO alert_evaluation_states (id,"ruleId","targetKey",scope,"workspaceId","nextEvaluateAt") VALUES ($1,$2,$3,'PLATFORM',$4,now())`, [randomUUID(), ruleD, `t-${randomUUID()}`, wsA]));
+    await expectCode("oversized target key rejected", "23514", () => c.query(`INSERT INTO alert_evaluation_states (id,"ruleId","targetKey",scope,"nextEvaluateAt") VALUES ($1,$2,$3,'PLATFORM',now())`, [randomUUID(), ruleD, "x".repeat(513)]));
+    await expectCode("rule identity immutable with dependent state", "23514", () => c.query(`UPDATE alert_rules SET scope='WORKSPACE', "workspaceId"=$2 WHERE id=$1`, [ruleD, wsA]));
+    ok("scheduler-state CHECKs + rule identity guard enforced");
 
     // 7. Data bounds
     await expectCode("bad fingerprint", "23514", () => insertIncident(c, { ruleId: ruleA, fingerprint: "xyz", scope: "WORKSPACE", workspaceId: wsA }));

@@ -1,148 +1,56 @@
-# Phase 5.9.7.A.2 — Isolated PostgreSQL Integration Validation
+# Phase 5.9.7.A.2 — PostgreSQL Validation (disposable)
 
-Real-PostgreSQL validation of the uncommitted Phase 5.9.7.A alert foundation
-(schema + migration + integrity hardening). Baseline `601be06`. **No migration
-was applied to the primary database; no commit/push; alerting flags remain
-disabled; automatic recovery remains disabled.**
+Status: **PASSED**. No primary database touched. No service/container left
+running (the disposable DB is `--rm` and auto-removed). No commit.
 
-## 1. Database isolation evidence
+## What was validated
 
-- Dedicated disposable container `cloudpilot-alert-validation-db`
-  (`postgres:15`, `--rm`, no named volume), bound to `127.0.0.1:<ephemeral>` only.
-- Dedicated test role/database `alertval`; credentials generated at runtime and
-  never printed or persisted.
-- Process-local `DATABASE_URL` only; root `.env` untouched. Prisma reported
-  `Datasource "db": PostgreSQL database "alertval" … at 127.0.0.1:<port>` and the
-  integration harness asserted `current_database()='alertval'` before any DDL/DML.
-- Container stopped (auto-removed) after the run; no alert volumes created.
+The alert engine foundation (5.9.7.A) **and** the 5.9.7.B scheduler-state
+migration applied to a real `postgres:15` (15.16) instance, exercised through
+`apps/api/test/alerting-postgres.integration.mjs`.
 
-## 2. Versions
+- Migrations: `prisma migrate deploy` applied all 18 migrations, ending with
+  `20261129083000_alert_engine_foundation` and
+  `20261129090000_alert_scheduler_state` (exit 0).
+- Result: **pass=46 fail=0**.
 
-- PostgreSQL 15.16 (Debian 15.16-1.pgdg13+1).
-- Prisma 7.10.1 / @prisma/client 7.10.1 (repository-installed).
-- `pg` client for raw-SQL assertions (no Prisma client regeneration; no shared
-  build output changed).
+## Harness changes made this phase
 
-## 3. Migration execution results
+1. Deployment fixture INSERT already matched the real schema
+   (`environment`,`status`,`triggeredByUserId`; no `name`/`slug`).
+2. Event-immutability check updated: the 5.9.7.B migration adds the
+   `alert_events_append_only` trigger, so the harness now expects
+   `UPDATE`/`DELETE` on `alert_events` to be rejected with `23514` (previously
+   it asserted the table was mutable).
+3. Added scheduler-state coverage: eval-state defaults (fencing 0, counters 0),
+   `aes_scope_workspace_chk` (PLATFORM+workspace → 23514), `aes_target_len_chk`
+   (targetKey > 512 → 23514), and the `alert_rules_identity_guard` (identity
+   mutation with dependent state → 23514).
 
-`npx prisma migrate deploy` applied the complete chain of **17 migrations**
-(including `20261129083000_alert_engine_foundation`) to the disposable DB:
-“All migrations have been successfully applied.” No reset/destructive command
-used; previously applied migrations unchanged.
+## Coverage highlights (all PASS)
 
-## 4. Workspace isolation test matrix (all DB-enforced rejections)
+- DB identity is PostgreSQL 15.
+- Schema objects: enums=7, fks=7, triggers=2, checks=18 (foundation) plus the
+  scheduler-state table, its CHECKs, indexes and `aes_rule_fkey`.
+- Incident→rule/workspace/project/deployment/runtime ownership (23514 on every
+  cross-tenant combination).
+- Partial-unique dedup: concurrent ACTIVE (23505), ACK dedup (23505), resolved
+  permits a new incident, different fingerprints coexist, rollback leaves no
+  state.
+- Lifecycle: ACTIVE→ACK/RESOLVED, ACK→RESOLVED, and every illegal transition
+  (23514); timestamp/reason bounds (23514); negative generation (23514).
+- Actor deletion preserves ACK state + timestamp (`acknowledgedBy` SET NULL).
+- `alert_events` append-only at the DB level (type mutation + delete → 23514).
+- Scheduler state: defaults, scope CHECK, target-key length CHECK, rule identity
+  guard.
+- Data bounds: bad fingerprint, occurrence 0, oversized metadata/name, NaN and
+  Infinity thresholds (all 23514).
 
-| Case | Result |
-|---|---|
-| Cross-workspace incident→rule | rejected 23514 (trigger) |
-| Workspace incident→platform rule | rejected 23514 |
-| Platform incident→workspace rule | rejected 23514 |
-| Platform incident carrying workspace ids | rejected 23514 |
-| Project of another workspace | rejected 23514 |
-| Deployment of unrelated project | rejected 23514 |
-| Runtime not owned by workspace/deployment | rejected 23514 |
-| Project-scoped rule → unrelated project | rejected 23514 |
-| Nonexistent project | rejected 23514 |
-| Valid control incident | accepted |
+## Reproduce
 
-Schema verified: 7 alert enums, 3 tables, 7 FKs, 2 triggers, 18 CHECK
-constraints, partial unique index with `WHERE state IN ('ACTIVE','ACKNOWLEDGED')`.
+```
+powershell -File C:\Users\asus\AppData\Local\Temp\kilo\alertval-run.ps1
+```
 
-**Rule mutation limitation (confirmed):** updating a rule's `scope`/`workspaceId`
-is permitted and does **not** re-validate existing incidents (no trigger on
-`alert_rules`). Documented as a remaining limitation; unsafe rule mutations must
-be guarded in the future rule-management layer (5.9.7.B).
-
-## 5. Concurrent deduplication results
-
-- Concurrent ACTIVE inserts (overlapping txns, independent connections): one
-  committed, the other failed **23505** (`ai_unresolved_fingerprint_key`).
-- ACKNOWLEDGED incident remains deduplicated: concurrent ACTIVE insert → 23505.
-- After RESOLVED, a new incident with the same fingerprint is accepted.
-- Different valid fingerprints coexist.
-- Failed transaction leaves state unchanged (rollback verified; row count stable).
-No exactly-once processing is claimed — only DB-enforced single-unresolved-per-
-fingerprint.
-
-## 6. Lifecycle validation results
-
-Valid: ACTIVE→ACKNOWLEDGED, ACTIVE→RESOLVED, ACKNOWLEDGED→RESOLVED (accepted).
-Rejected (23514): RESOLVED→ACTIVE, RESOLVED→ACKNOWLEDGED, ACKNOWLEDGED→ACTIVE,
-invalid ack timestamp (before firstObservedAt), invalid resolution timestamp,
-missing resolution reason, negative runtime generation. Acknowledgement never
-implies recovery (separate state + event).
-
-## 7. Actor and resource deletion behavior
-
-- Deleting a user who acknowledged an incident: `acknowledgedBy` → NULL (FK SET
-  NULL); incident stays ACKNOWLEDGED with `acknowledgedAt` intact; the
-  `alert_events` ACKNOWLEDGED row persists (actorId → NULL). Acknowledgement
-  history remains meaningful. No user-deletion failure.
-
-## 8. Event immutability findings
-
-`alert_events` is **mutable at the database level** (an UPDATE of `type`
-succeeded). Immutability is **application-level append-only only**, not DB-enforced.
-Incident→event is `ON DELETE CASCADE`; actor is `SET NULL`.
-
-## 9. Evaluator correctness findings
-
-- Conflicting duplicate samples (same timestamp, different values) are now
-  order-independent: rejected as `UNKNOWN` (previously depended on input order —
-  fixed in `evaluate.ts`).
-- Identical duplicates dedupe idempotently; repeated/overlapping evaluations no
-  longer double count (streaks recomputed per window).
-- Out-of-order safe (sorted); excessive gaps break continuity; missing/stale →
-  `INSUFFICIENT_DATA`; runtime identity change breaks continuity; CPU > 100%
-  compared directly; memory ratio normalized from percentage exactly once.
-- Regression tests added (21 unit tests, all pass).
-
-## 10. Actual test counts and failures
-
-- Disposable PostgreSQL integration: **39 pass / 0 fail** (exit 0).
-- Alerting unit: **21 pass / 0 fail**.
-- Monitoring regression (container-name + historical-isolation): included in the
-  61-pass combined run.
-- Combined unit+regression: **61 pass / 0 fail**.
-- `apps/api` `tsc --noEmit`: clean. `packages/database` `tsc --noEmit`: clean.
-  `prisma validate`: valid.
-
-## 11. Files created or modified
-
-- Modified: `packages/database/prisma/schema.prisma` (composite unique on
-  AlertRule), `apps/api/src/alerting/evaluate.ts` (order-independent duplicates),
-  `apps/api/test/alerting.test.ts` (new regression cases),
-  `packages/database/prisma/migrations/20261129083000_alert_engine_foundation/migration.sql`
-  (hardened constraints/triggers), `docs/phase-5.9.7-a-alert-engine-foundation.md`.
-- Added: `apps/api/test/alerting-postgres.integration.mjs` (this validation
-  harness), `docs/phase-5.9.7-a2-postgresql-validation.md`.
-
-## 12. Remaining risks
-
-- Rule scope/ownership mutation does not cascade re-validation to incidents.
-- `alert_events` immutability is app-only.
-- Resource columns (project/deployment/runtime) have no FK; ownership enforced at
-  write time; historical incidents retain identifiers after resource deletion.
-- Occurrence count saturates in app at int max.
-- No scheduler/API/UI/notifications (out of scope).
-
-## 13. Test environment cleanup status
-
-Disposable container `cloudpilot-alert-validation-db` stopped and auto-removed
-(`--rm`); no alert volumes; no other containers/DBs touched; primary DB and
-services untouched.
-
-## 14. Git status
-
-On `main` at `601be06`; modified `schema.prisma`; untracked `apps/api/src/alerting/`,
-`apps/api/test/alerting.test.ts`, `apps/api/test/alerting-postgres.integration.mjs`,
-the migration folder, and the two docs. No commit/push; no `.env`/service/container
-changes; alerting flags disabled; auto-recovery disabled.
-
-## 15. Readiness for commit and Phase 5.9.7.B
-
-The alert foundation is validated against real PostgreSQL 15 (schema, isolation,
-dedup, lifecycle, bounds, actor deletion). Ready for review/commit and to proceed
-to Phase 5.9.7.B (transactional scheduler + rule management + authenticated API)
-once approved. The rule-mutation and event-immutability limitations should be
-addressed in 5.9.7.B.
+The script picks a free port, starts `postgres:15` with a random password,
+applies migrations, runs the harness, then stops/removes the container.

@@ -53,6 +53,8 @@ import {
 import { runLogRetention } from "./logging/retention.js";
 import { startDeploymentHealthMonitor } from "./health/health-monitor-runtime.js";
 import type { RecoveryJobQueue } from "./health/auto-recovery-publisher.js";
+import { startAlertScheduler, type AlertSchedulerHandle } from "./alerting/runtime.js";
+import type { AlertLogger } from "./alerting/observability.js";
 
 // ==================================================
 // Constants
@@ -302,6 +304,20 @@ const runtimeExecutor = workerEnv.RUNTIME_ENABLED
   ? new DockerRuntimeExecutor()
   : null;
 let healthMonitor: ReturnType<typeof startDeploymentHealthMonitor> = null;
+
+let alertScheduler: AlertSchedulerHandle | null = null;
+
+/**
+ * Adapt the pino worker logger to the alert scheduler's minimal logger. The
+ * scheduler is inert unless persistence+evaluation are enabled, so this adapter
+ * is only exercised when alerting is explicitly turned on.
+ */
+const alertLogger: AlertLogger = {
+  debug: (message, meta) => workerLogger.debug(meta ?? {}, message),
+  info: (message, meta) => workerLogger.info(meta ?? {}, message),
+  warn: (message, meta) => workerLogger.warn(meta ?? {}, message),
+  error: (message, meta) => workerLogger.error(meta ?? {}, message),
+};
 
 // ==================================================
 // Runtime log collector manager (Phase 5.6)
@@ -1834,6 +1850,25 @@ async function start(): Promise<void> {
     }
   }
 
+  // Distributed alert scheduler. Inert (returns null, opens no pool, touches no
+  // alert table) unless ALERT_PERSISTENCE_ENABLED and ALERT_EVALUATION_ENABLED
+  // are both explicitly enabled.
+  if (!alertScheduler && !shuttingDown) {
+    try {
+      alertScheduler = startAlertScheduler({
+        env: process.env,
+        ownerId: workerId,
+        logger: alertLogger,
+        ...(workerMetrics ? { registry: workerMetrics.registry } : {}),
+      });
+    } catch (error) {
+      workerLogger.error(
+        { workerId, ...sanitizedError(error) },
+        "Alert scheduler startup failed",
+      );
+    }
+  }
+
   workerLogger.info(
     {
       workerId,
@@ -2168,6 +2203,13 @@ function shutdown(
 
           if (heartbeatTask) {
             pendingTasks.push(heartbeatTask);
+          }
+
+          // Drain the alert scheduler (release leases, close its pool).
+          if (alertScheduler) {
+            const handle = alertScheduler;
+            alertScheduler = null;
+            pendingTasks.push(handle.stop());
           }
 
           const results = await withTimeout(

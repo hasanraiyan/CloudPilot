@@ -17,6 +17,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@cloudpilot/alerting": "*",
     "@cloudpilot/database": "*",
     "@cloudpilot/metrics": "*",
     "@cloudpilot/queue": "*",
