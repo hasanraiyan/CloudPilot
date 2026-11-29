@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { once } from "node:events";
+import express, { type ErrorRequestHandler } from "express";
+import { createDeploymentMonitoringRouter } from "../src/monitoring/deployment-monitoring-router.js";
+import { ApiError } from "../src/utils/api-error.js";
+import { errorResponse } from "../src/utils/api-response.js";
 
 import { MonitoringAuthorizationService, type MonitoringAuthDb } from "../src/monitoring/authorization.js";
 import { CollectorObservationClient, type DockerObservation } from "../src/monitoring/collector-observations.js";
@@ -33,9 +38,12 @@ const config: MonitoringConfig = Object.freeze({
 
 function authDb(state: { revoked?: boolean; deleted?: boolean }): MonitoringAuthDb {
   return {
-    workspaceMember: { findUnique: async () => state.revoked ? null : { role: "MEMBER" } },
-    project: { findFirst: async () => ({ id: PROJECT }) },
-    deployment: { findFirst: async () => state.deleted ? null : { id: DEPLOY } },
+    workspaceMember: { findUnique: async ({ where }) => state.revoked ||
+      where.workspaceId_userId.workspaceId !== WS_A || where.workspaceId_userId.userId !== USER
+      ? null : { role: "MEMBER" } },
+    project: { findFirst: async ({ where }) => where.id === PROJECT && where.workspaceId === WS_A ? { id: PROJECT } : null },
+    deployment: { findFirst: async ({ where }) => state.deleted || where.id !== DEPLOY ||
+      where.projectId !== PROJECT || where.workspaceId !== WS_A ? null : { id: DEPLOY } },
     deploymentRuntimeInstance: { findFirst: async () => ({ id: RUNTIME, status: "RUNNING" }) },
   } as MonitoringAuthDb;
 }
@@ -272,4 +280,133 @@ test("historical client enforces its separate response byte and timeout bounds",
   } finally {
     clearTimeout(timer);
   }
+});
+
+async function httpFixture(t: TestContext, options: {
+  service: DeploymentMetricsService;
+  enabled?: boolean;
+  historicalEnabled?: boolean;
+  workspace?: () => string;
+}) {
+  const app = express();
+  app.use("/api/v1/projects", createDeploymentMonitoringRouter({
+    authenticate(req, _res, next) {
+      if (req.get("Cookie") === "fixture_session=valid") {
+        req.userId = USER;
+        req.sessionId = "fixture-session";
+      }
+      next();
+    },
+    async activeWorkspace(sessionId, userId) {
+      assert.equal(sessionId, "fixture-session");
+      assert.equal(userId, USER);
+      return options.workspace?.() ?? WS_A;
+    },
+    query: options.service.query.bind(options.service),
+    enabled: options.enabled ?? true,
+    historicalEnabled: options.historicalEnabled ?? true,
+    clock: () => NOW,
+  }));
+  const errors: ErrorRequestHandler = (error, _req, res, _next) => {
+    if (error instanceof ApiError) res.status(error.statusCode).json(errorResponse(error.code, error.message));
+    else res.status(500).json(errorResponse("INTERNAL_ERROR", "An unexpected error occurred."));
+  };
+  app.use(errors);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  }));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  return async (suffix: string, authenticated = true, project = PROJECT, deployment = DEPLOY) => {
+    const result = await fetch(
+      `http://127.0.0.1:${addr.port}/api/v1/projects/${project}/deployments/${deployment}/monitoring/${suffix}`,
+      { headers: authenticated ? { Cookie: "fixture_session=valid" } : {}, signal: AbortSignal.timeout(2000) },
+    );
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    return { status: result.status, body: await result.json() };
+  };
+}
+
+const currentUrl = "current?metric=infra.container_memory_bytes";
+const historyUrl = (id: string) => `history?metric=${id}&startMs=${historyQuery.startMs}&endMs=${NOW}`;
+
+test("HTTP monitoring authenticates and hides foreign or missing project/deployment", async (t) => {
+  const fixture = service();
+  let workspace: string = WS_A;
+  const get = await httpFixture(t, { service: fixture.metrics, workspace: () => workspace });
+  assert.equal((await get(currentUrl, false)).body.error.code, "UNAUTHORIZED");
+  const missing = await get(currentUrl, true, UUID);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await get(currentUrl, true, PROJECT, UUID), missing);
+  assert.deepEqual(await get(currentUrl, true, "invalid"), missing);
+  workspace = UUID;
+  assert.deepEqual(await get(currentUrl), missing);
+  assert.equal(fixture.fetchCount(), 0);
+});
+
+test("HTTP monitoring blocks disabled, network, and malformed requests before collector access", async (t) => {
+  const fixture = service();
+  const get = await httpFixture(t, { service: fixture.metrics });
+  const disabled = await httpFixture(t, { service: fixture.metrics, enabled: false });
+  const noHistory = await httpFixture(t, { service: fixture.metrics, historicalEnabled: false });
+  assert.equal((await disabled("overview")).body.error.code, "MONITORING_DISABLED");
+  assert.equal((await noHistory(historyUrl("infra.container_cpu_ratio"))).body.error.code, "MONITORING_DISABLED");
+  for (const direction of ["receive", "transmit"]) {
+    const id = `infra.container_network_${direction}_rate`;
+    assert.equal((await get(`current?metric=${id}`)).body.error.code, "UNSUPPORTED_METRIC");
+    assert.equal((await get(historyUrl(id))).body.error.code, "UNSUPPORTED_HISTORICAL_METRIC");
+  }
+  for (const path of [`${currentUrl}&workspaceId=${UUID}`, `${currentUrl}&slot=3`,
+    `${historyUrl("infra.container_cpu_ratio")}&stepSeconds=10`,
+    `history?metric=infra.container_cpu_ratio&startMs=${NOW}&endMs=${NOW + 1}`,
+    `history?metric=infra.container_cpu_ratio&startMs=${NOW - 1_200_001}&endMs=${NOW}`]) {
+    assert.equal((await get(path)).body.error.code, "VALIDATION_ERROR");
+  }
+  assert.equal(fixture.fetchCount(), 0);
+});
+
+test("HTTP current and overview return bounded presentation fields using verified observations", async (t) => {
+  const get = await httpFixture(t, { service: service().metrics });
+  const current = await get(currentUrl);
+  assert.deepEqual(current.body, { success: true, data: {
+    status: "available", metric: "infra.container_memory_bytes", unit: "bytes",
+    segments: [{ points: [{ timestampMs: NOW - 98, value: 20 }] }],
+  } });
+  const overview = (await get("overview")).body.data;
+  assert.equal(overview.availability, "available");
+  assert.equal(overview.latestObservationMs, NOW - 96);
+  assert.equal(overview.history.maxRecords, 120);
+  assert.equal(overview.history.durable, false);
+  assert.ok(!JSON.stringify(overview).includes(CONTAINER));
+});
+
+test("HTTP history returns CPU and memory segments and distinguishes empty intervals", async (t) => {
+  const rows = [historicalRow(1, 0), historicalRow(2, 20_000_000_000),
+    { ...historicalRow(3, 30_000_000_000), assignmentIncarnation: UUID }];
+  const get = await httpFixture(t, { service: historicalService(rows) });
+  const cpu = (await get(historyUrl("infra.container_cpu_ratio"))).body.data;
+  assert.equal(cpu.unit, "percentage");
+  assert.deepEqual(cpu.segments.map((segment: { points: Array<{ value: number | null }> }) =>
+    segment.points.map((point) => point.value)), [[null, 200], [null]]);
+  const memory = (await get(historyUrl("infra.container_memory_bytes"))).body.data;
+  assert.equal(memory.unit, "bytes");
+  assert.equal(memory.segments[0].points[0].value, 20);
+  assert.ok(!JSON.stringify(memory).includes(UUID));
+  const empty = await httpFixture(t, { service: historicalService([]) });
+  assert.equal((await empty(historyUrl("infra.container_cpu_ratio"))).body.data.status, "empty");
+});
+
+test("HTTP rejects stale, missing, superseded, unavailable and revoked observations safely", async (t) => {
+  const stale = await httpFixture(t, { service: service((row) => ({ ...row, collectedAtMs: NOW - 10_001 })).metrics });
+  assert.equal((await stale(currentUrl)).body.error.code, "MONITORING_STALE");
+  const unavailable = await httpFixture(t, { service: service(() => undefined).metrics });
+  assert.equal((await unavailable(currentUrl)).body.error.code, "MONITORING_UNAVAILABLE");
+  const rows = [historicalRow(1, 0)];
+  const superseded = await httpFixture(t, { service: historicalService(rows, (state) => { state.superseded = true; }) });
+  assert.equal((await superseded(historyUrl("infra.container_cpu_ratio"))).body.error.code, "MONITORING_RUNTIME_MISSING");
+  const revoked = await httpFixture(t, { service: historicalService(rows, (state) => { state.revoked = true; }) });
+  assert.equal((await revoked(historyUrl("infra.container_cpu_ratio"))).body.error.code, "NOT_FOUND");
 });

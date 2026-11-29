@@ -35,6 +35,8 @@ const identityAvailability = (code: IdentityFailureCode): MetricAvailability => 
   }
 };
 
+export const CPU_HISTORY_METRIC = "infra.container_cpu_ratio";
+
 const gauges = new Map<string, [keyof DockerObservation["values"], MetricUnit]>([
   ["infra.container_running", ["running", "count"]],
   ["infra.container_memory_bytes", ["usage", "bytes"]],
@@ -42,8 +44,14 @@ const gauges = new Map<string, [keyof DockerObservation["values"], MetricUnit]>(
   ["infra.container_memory_utilization_ratio", ["utilization", "ratio"]],
 ]);
 
+export function deploymentMonitoringMetrics() {
+  const current = Array.from(gauges, ([id, [, unit]]) => ({ id, unit }));
+  return { current, history: [...current, { id: CPU_HISTORY_METRIC, unit: "percentage" as const }] };
+}
+
 const unavailable = { kind: "identity", availability: "unavailable", code: "unavailable" } as const;
-const MAX_OBSERVATION_AGE_MS = 10_000;
+const stale = { kind: "identity", availability: "stale_identity", code: "unavailable" } as const;
+export const MAX_OBSERVATION_AGE_MS = 10_000;
 
 function matchesRuntime(observation: DockerObservation, runtime: RuntimeRow): boolean {
   return observation.workspaceId === runtime.workspaceId && observation.projectId === runtime.projectId &&
@@ -97,7 +105,7 @@ export class DeploymentMetricsService {
 
     const readCurrent = async () => (await this.collector?.read(signal))?.find((row) => matchesRuntime(row, initial.runtime));
     const before = await readCurrent();
-    if (!before || !this.fresh(before)) return unavailable;
+    if (!before) return unavailable;
 
     const revalidate = async (observation: DockerObservation) => {
       const access = await this.auth.authorize(userId, request);
@@ -108,12 +116,14 @@ export class DeploymentMetricsService {
     };
     const firstDenial = await revalidate(before);
     if (firstDenial) return firstDenial;
+    if (!this.fresh(before)) return before.collectedAtMs <= this.clock() ? stale : unavailable;
     const current = await readCurrent();
     if (!current || !sameAssignment(before, current)) return unavailable;
 
     const finalDenial = await revalidate(current);
     if (finalDenial) return finalDenial;
-    if (!this.fresh(before) || !this.fresh(current)) return unavailable;
+    if (current.collectedAtMs > this.clock()) return unavailable;
+    if (!this.fresh(before) || !this.fresh(current)) return stale;
     const value = current.values[field];
     const series = value === undefined ? [] : [{ labels: {}, points: [{ timestampMs: current.collectedAtMs, value }] }];
     return {
@@ -129,7 +139,7 @@ export class DeploymentMetricsService {
     collector: CollectorObservationClient,
   ): Promise<DeploymentMetricResult> {
     const { startMs, endMs, stepSeconds, signal, id } = query;
-    const cpu = id === "infra.container_cpu_ratio";
+    const cpu = id === CPU_HISTORY_METRIC;
     const gauge = gauges.get(id);
     if ((!cpu && !gauge) || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
         startMs <= 0 || endMs < startMs || endMs > this.clock() || endMs - startMs > 1_200_000 ||
@@ -146,7 +156,8 @@ export class DeploymentMetricsService {
     if (!access.authorized) return { kind: "denied", code: access.code };
     const { runtimeInstanceId: _requestedRuntime, ...latestAccessScope } = access.scope;
     const current = await this.resolver.resolveRuntime(latestAccessScope);
-    if (!rows || !current.ok || signal?.aborted) return unavailable;
+    if (!current.ok) return { kind: "identity", availability: identityAvailability(current.code), code: current.code };
+    if (!rows || signal?.aborted) return unavailable;
     const before = initial.runtime;
     const after = current.runtime;
     if (before.id !== after.id || before.runtimeAttempt !== after.runtimeAttempt ||

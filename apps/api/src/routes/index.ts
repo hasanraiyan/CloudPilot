@@ -14,6 +14,8 @@ import { projectDeploymentRouter } from "../controllers/project-deployment.contr
 import { deploymentRecoveryRouter } from "../controllers/deployment-recovery.controller.js";
 import { projectDeploymentLogsRouter } from "../controllers/deployment-logs.controller.js";
 
+import { deploymentMonitoringRouter } from "../controllers/deployment-monitoring.controller.js";
+
 export const routes = Router();
 
 function mount(prefix: string, router: Router) {
@@ -31,4 +33,5 @@ mount(`/api/${env.API_VERSION}/projects`, projectBuildConfigurationRouter);
 mount(`/api/${env.API_VERSION}/projects`, projectDeploymentRouter);
 mount(`/api/${env.API_VERSION}/projects`, deploymentRecoveryRouter);
 mount(`/api/${env.API_VERSION}/projects`, projectDeploymentLogsRouter);
+mount(`/api/${env.API_VERSION}/projects`, deploymentMonitoringRouter);
 mount(`/api/${env.API_VERSION}`, workspaceRouter);

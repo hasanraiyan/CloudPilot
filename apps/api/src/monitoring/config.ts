@@ -67,6 +67,7 @@ const baseUrlSchema = z.preprocess(
 
 const schema = z.object({
   MONITORING_API_ENABLED: booleanEnv(false),
+  MONITORING_HISTORY_ENABLED: booleanEnv(false),
   PROMETHEUS_BASE_URL: baseUrlSchema,
   PROMETHEUS_QUERY_TIMEOUT_MS: intEnv(100, 30_000, 5_000),
   PROMETHEUS_MAX_CONCURRENT_QUERIES: intEnv(1, 64, 4),
@@ -89,10 +90,11 @@ export type MonitoringConfig = Readonly<{
   maxResponseBytes: number;
 }>;
 
-export function loadMonitoringConfig(source: Record<string, string | undefined> = process.env): MonitoringConfig {
+export function loadMonitoringConfig(source: Record<string, string | undefined> = process.env): MonitoringConfig & { readonly historicalEnabled: boolean } {
   const parsed = schema.parse(source);
   return Object.freeze({
     enabled: parsed.MONITORING_API_ENABLED,
+    historicalEnabled: parsed.MONITORING_HISTORY_ENABLED,
     baseUrl: parsed.PROMETHEUS_BASE_URL,
     queryTimeoutMs: parsed.PROMETHEUS_QUERY_TIMEOUT_MS,
     maxConcurrentQueries: parsed.PROMETHEUS_MAX_CONCURRENT_QUERIES,
