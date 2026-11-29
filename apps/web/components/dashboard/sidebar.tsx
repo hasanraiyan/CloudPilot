@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  Bell,
   Bot,
   Box,
   ChevronLeft,
@@ -27,6 +28,7 @@ const items = [
   ["deployments", "Deployments", Rocket],
   ["infrastructure", "Infrastructure", Layers3],
   ["monitoring", "Monitoring", Activity],
+  ["alerts", "Alerts", Bell],
   ["logs", "Logs", Logs],
   ["ai-assistant", "AI Assistant", Bot],
   ["environment-variables", "Environment Variables", Variable],
