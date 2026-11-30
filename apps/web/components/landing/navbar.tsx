@@ -21,7 +21,7 @@ export function LandingNavbar() {
         <Brand />
 
         <div className="hidden items-center gap-7 md:flex">
-          <Link href="#features" className="nav-link">Product</Link>
+          <Link href="#platform" className="nav-link">Product</Link>
           <Link href="#features" className="nav-link">Features</Link>
           <Link href="#architecture" className="nav-link">Architecture</Link>
           <Link href="/documentation" className="nav-link">Documentation</Link>
@@ -59,7 +59,7 @@ export function LandingNavbar() {
             </div>
             <div className="flex flex-col gap-1 py-4">
               {[
-                ["Product", "#features"],
+                ["Product", "#platform"],
                 ["Features", "#features"],
                 ["Architecture", "#architecture"],
                 ["Documentation", "/documentation"],

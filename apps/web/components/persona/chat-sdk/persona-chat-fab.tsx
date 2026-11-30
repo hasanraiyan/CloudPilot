@@ -2,12 +2,12 @@
 
 import * as React from "react";
 import {
-  ChatCircleDotsIcon,
   PictureInPictureIcon,
   SidebarSimpleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
+import { PersonaLauncherIcon } from "./persona-launcher-icon";
 import { Button } from "@/components/ui/button";
 import {
   PersonaChatView,
@@ -169,7 +169,7 @@ export function PersonaChatFab({
           onClick={() => setOpen(true)}
           className="fixed bottom-4 right-4 z-50 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xl shadow-primary/25 ring-1 ring-foreground/10 transition-transform duration-150 hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95 sm:bottom-6 sm:right-6"
         >
-          <ChatCircleDotsIcon weight="fill" className="size-6" />
+          <PersonaLauncherIcon />
         </button>
       )}
     </>
